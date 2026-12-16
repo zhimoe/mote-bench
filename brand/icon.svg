@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>MoteDesk</title>
+  <defs>
+    <linearGradient id="tile" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#fff8f5"/>
+      <stop offset="1" stop-color="#ffe7df"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.28" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tileBorder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#f3c9c2"/>
+      <stop offset="1" stop-color="#e7a79d"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="0.34" cy="0.26" r="0.85">
+      <stop offset="0" stop-color="#ff7a66"/>
+      <stop offset="0.38" stop-color="#ee2a26"/>
+      <stop offset="0.72" stop-color="#c7000b"/>
+      <stop offset="1" stop-color="#960008"/>
+    </radialGradient>
+    <radialGradient id="orbHi" cx="0.3" cy="0.22" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0.05" y1="0.1" x2="0.95" y2="0.9">
+      <stop offset="0" stop-color="#ff9a86"/>
+      <stop offset="0.5" stop-color="#e03a30"/>
+      <stop offset="1" stop-color="#ff7d68"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ffece7"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#7a1a14" flood-opacity="0.20"/>
+    </filter>
+    <filter id="orbShadow" x="-40%" y="-40%" width="180%" height="190%">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#c7000b" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+
+  <!-- Porcelain tile -->
+  <g filter="url(#tileShadow)">
+    <rect x="88" y="88" width="848" height="848" rx="192" fill="url(#tile)"/>
+  </g>
+  <rect x="88" y="88" width="848" height="848" rx="192" fill="url(#sheen)"/>
+  <rect x="90" y="90" width="844" height="844" rx="190" fill="none" stroke="url(#tileBorder)" stroke-width="3"/>
+
+  <!-- Orbit -->
+  <g transform="rotate(-24 512 512)">
+    <ellipse cx="512" cy="512" rx="352" ry="152" fill="none" stroke="url(#ring)" stroke-width="13" stroke-opacity="0.55"/>
+  </g>
+
+  <!-- Accent sparkles -->
+  <path d="M 784 206 C 788.5 240 795 246.5 829 251 C 795 255.5 788.5 262 784 296 C 779.5 262 773 255.5 739 251 C 773 246.5 779.5 240 784 206 Z" fill="#e64036"/>
+  <path d="M 268 760 C 271 783 274.5 787 297 791 C 274.5 795 271 799 268 822 C 265 799 261.5 795 239 791 C 261.5 787 265 783 268 760 Z" fill="#ff9a86"/>
+
+  <!-- Motes riding the orbit -->
+  <circle cx="787" cy="332" r="17" fill="#c7000b" stroke="#fff" stroke-width="7"/>
+  <circle cx="228" cy="693" r="11" fill="#ff7a66" stroke="#fff" stroke-width="5"/>
+
+  <!-- Vermilion orb -->
+  <g filter="url(#orbShadow)">
+    <circle cx="512" cy="512" r="222" fill="url(#orb)"/>
+  </g>
+  <circle cx="512" cy="512" r="222" fill="url(#orbHi)"/>
+  <circle cx="512" cy="512" r="219" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="3"/>
+
+  <!-- Sparkle -->
+  <path d="M 512 352 C 524 440 584 500 672 512 C 584 524 524 584 512 672 C 500 584 440 524 352 512 C 440 500 500 440 512 352 Z" fill="url(#star)"/>
+  <path d="M 640 398 C 642.5 419 646 422.5 667 425 C 646 427.5 642.5 431 640 452 C 637.5 431 634 427.5 613 425 C 634 422.5 637.5 419 640 398 Z" fill="#ffffff" fill-opacity="0.94"/>
+</svg>

@@ -1,0 +1,1799 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bot,
+  Clock,
+  Command,
+  FolderOpen,
+  FolderTree,
+  GitBranch,
+  Layers,
+  MessageSquareText,
+  Moon,
+  PanelLeftClose,
+  Plus,
+  ScrollText,
+  Search,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Terminal,
+  Wand2,
+  Blocks,
+  Workflow,
+} from "lucide-react";
+import { call, on } from "./bridge";
+import { cx } from "./lib/format";
+import {
+  applySessionEvent,
+  approvalFromPayload,
+  askFromPayload,
+  emptyRuntime,
+  lastAssistantSnippet,
+  messageFromPrompt,
+  runtimeFromSnapshot,
+  type RuntimeState,
+} from "./lib/runtime";
+import type {
+  CustomCommandView,
+  Folder,
+  History as HistoryT,
+  ImageAttachment,
+  Message,
+  ModelsReport,
+  OpenTab,
+  PromptRequest,
+  ProvidersState,
+  RuntimeSettings,
+  Session,
+  SessionState,
+  WatchEvent,
+  WorkspaceInfo,
+  WorkspaceStatus,
+} from "./types";
+import { ChatView } from "./components/ChatView";
+import { Composer } from "./components/Composer";
+import { CommandPalette } from "./components/CommandPalette";
+import { DraftHero, MoteOrb } from "./components/DraftHero";
+import { SettingsModal, type SettingsTab } from "./components/Settings";
+import { Sidebar, type SidebarView } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
+import { TerminalDrawer } from "./components/TerminalDrawer";
+import { TopBar } from "./components/TopBar";
+import { RightPanel, type RightPanelTab } from "./components/RightPanel";
+import { ConfirmHost, Modal, Spinner, Toaster, confirmAction, toast, toastError, TooltipLayer } from "./components/ui";
+
+type ThemeMode = "dark" | "light" | "system";
+type Accent = "red" | "blue" | "emerald" | "amber" | "rose";
+type SessionStatusKind = "running" | "attention" | "done";
+
+interface DraftConfig {
+  model?: { provider: string; id: string };
+  effort?: string;
+  mode?: string;
+}
+
+function usePersisted<T>(key: string, initial: T) {
+  const [state, setState] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw != null ? (JSON.parse(raw) as T) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  const ref = useRef<T>(state);
+  ref.current = state;
+  const set = useCallback(
+    (updater: T | ((prev: T) => T)) => {
+      const next = typeof updater === "function" ? (updater as (p: T) => T)(ref.current) : updater;
+      ref.current = next;
+      setState(next);
+      try {
+        localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        /* ignore quota errors */
+      }
+    },
+    [key],
+  );
+  return [state, set, ref] as const;
+}
+
+function sameDir(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  return a.replace(/\/+$/, "").toLowerCase() === b.replace(/\/+$/, "").toLowerCase();
+}
+
+function sKey(dir: string, id: string): string {
+  return dir + "\u0000" + id;
+}
+
+function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) return String((e as any).message);
+  return String(e);
+}
+
+function describeError(e: unknown): string {
+  const msg = errText(e);
+  const lower = msg.toLowerCase();
+  if (lower.includes("no api key") || lower.includes("missing api key")) {
+    return `${msg} — 请打开“设置 → 提供商与模型”配置提供商。`;
+  }
+  return msg;
+}
+
+function deriveTitle(text: string): string {
+  const first = text.trim().split("\n")[0].replace(/\s+/g, " ").trim();
+  if (!first) return "新建任务";
+  return first.length > 72 ? first.slice(0, 72).trimEnd() + "…" : first;
+}
+
+function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+}
+
+const ONBOARDING_FEATURES = [
+  { icon: <MessageSquareText size={18} />, title: "并行智能体会话", desc: "运行、排队、插话并随时回顾任务，实时查看思考与工具时间线。" },
+  { icon: <GitBranch size={18} />, title: "像资深工程师一样审查", desc: "工作区 Diff、逐块暂存、会话快照、提交与拉取请求。" },
+  { icon: <FolderTree size={18} />, title: "内置文件浏览器与编辑器", desc: "无需离开任务即可浏览、搜索、预览并编辑工作区文件。" },
+  { icon: <Terminal size={18} />, title: "集成终端", desc: "多标签 PTY Shell，可调高度抽屉，紧邻你的智能体。" },
+  { icon: <Blocks size={18} />, title: "技能、MCP 与规则", desc: "管理 SKILL.md 技能库、MCP 服务器、全局与工作区指令。" },
+  { icon: <Workflow size={18} />, title: "自动化与工作树", desc: "Cron 定时提示词、隔离工作树任务、检查点与回退。" },
+];
+
+export default function App() {
+  /* ------------------------------- appearance ------------------------------ */
+  const [theme, setTheme] = usePersisted<ThemeMode>("mote.theme", "light");
+  const [accent, setAccent] = usePersisted<Accent>("mote.accent", "red");
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const handler = () => setSystemDark(mq.matches);
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
+  const effectiveTheme: "dark" | "light" = theme === "system" ? (systemDark ? "dark" : "light") : theme;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = effectiveTheme;
+    root.dataset.accent = accent;
+  }, [effectiveTheme, accent]);
+
+  // Keep native chrome (macOS traffic lights, menus, dialogs) in step with the app theme.
+  useEffect(() => {
+    call("SetNativeTheme", theme).catch(() => {});
+  }, [theme]);
+
+  /* --------------------------------- layout -------------------------------- */
+  const [sidebarOpen, setSidebarOpen] = usePersisted<boolean>("mote.sidebarOpen", true);
+  const [sidebarView, setSidebarView] = useState<SidebarView>("sessions");
+  const [rightOpen, setRightOpen] = usePersisted<boolean>("mote.rightOpen", true);
+  const [rightTab, setRightTab] = usePersisted<RightPanelTab>("mote.rightTab", "context");
+  const [terminalOpen, setTerminalOpen] = usePersisted<boolean>("mote.terminalOpen", false);
+  const [termHeight, setTermHeight] = usePersisted<number>("mote.termHeight", 270);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [worktreeOpen, setWorktreeOpen] = useState(false);
+  const [worktreeName, setWorktreeName] = useState("");
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const [welcomePrefill, setWelcomePrefill] = useState("");
+  const [welcomePrefillNonce, setWelcomePrefillNonce] = useState(0);
+
+  /* ---------------------------------- data --------------------------------- */
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+
+  const [activeDir, setActiveDir, activeDirRef] = usePersisted<string>("mote.activeDir", "");
+  const [tabs, setTabs, tabsRef] = usePersisted<OpenTab[]>("mote.tabs", []);
+  const [activeKey, setActiveKey, activeKeyRef] = usePersisted<string>("mote.activeKey", "");
+
+  const [sessionsByDir, setSessionsByDir] = useState<Record<string, Session[]>>({});
+  const sessionsByDirRef = useRef(sessionsByDir);
+  sessionsByDirRef.current = sessionsByDir;
+  const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
+  const [sessionsError, setSessionsError] = useState<Record<string, string>>({});
+
+  const [providers, setProviders] = useState<ProvidersState | null>(null);
+  const providersRef = useRef(providers);
+  providersRef.current = providers;
+  const [catalog, setCatalog] = useState<ModelsReport | null>(null);
+  const [moteState, setMoteState] = useState<any | null>(null);
+  const [platform, setPlatform] = useState<string>(() => (isMacPlatform() ? "darwin" : "other"));
+  const [settingsDefaults, setSettingsDefaults] = useState<RuntimeSettings | null>(null);
+  const [commands, setCommands] = useState<CustomCommandView[]>([]);
+
+  const [runtimes, setRuntimes] = useState<Record<string, RuntimeState>>({});
+  const runtimesRef = useRef(runtimes);
+  const updateRuntimes = useCallback((updater: (prev: Record<string, RuntimeState>) => Record<string, RuntimeState>) => {
+    const next = updater(runtimesRef.current);
+    runtimesRef.current = next;
+    setRuntimes(next);
+  }, []);
+
+  const [statusByKey, setStatusByKey] = useState<Record<string, SessionStatusKind>>({});
+  const [draftConfigs, setDraftConfigs] = useState<Record<string, DraftConfig>>({});
+  const draftConfigsRef = useRef(draftConfigs);
+  draftConfigsRef.current = draftConfigs;
+
+  const catalogReq = useRef(0);
+  const sessionsReqMap = useRef<Record<string, number>>({});
+  const initialized = useRef(false);
+  const stoppingRef = useRef<() => void>(() => {});
+
+  /* ------------------------------- data loaders ----------------------------- */
+
+  const fetchSessions = useCallback(async (dir: string, opts?: { silent?: boolean }): Promise<Session[]> => {
+    if (!dir) return [];
+    const req = (sessionsReqMap.current[dir] || 0) + 1;
+    sessionsReqMap.current[dir] = req;
+    if (!opts?.silent) setLoadingDirs((prev) => ({ ...prev, [dir]: true }));
+    try {
+      const list = await call("Sessions", dir, "");
+      if (sessionsReqMap.current[dir] !== req) return list;
+      setSessionsByDir((prev) => ({ ...prev, [dir]: list || [] }));
+      setSessionsError((prev) => {
+        if (!(dir in prev)) return prev;
+        const next = { ...prev };
+        delete next[dir];
+        return next;
+      });
+      return list || [];
+    } catch (e) {
+      if (!opts?.silent) setSessionsError((prev) => ({ ...prev, [dir]: errText(e) }));
+      return [];
+    } finally {
+      if (sessionsReqMap.current[dir] === req) setLoadingDirs((prev) => ({ ...prev, [dir]: false }));
+    }
+  }, []);
+
+  const fetchCatalog = useCallback(async (dir: string, sessionId: string) => {
+    if (!dir) {
+      setCatalog(null);
+      return;
+    }
+    const req = ++catalogReq.current;
+    try {
+      const report = await call("ModelsCatalog", dir, sessionId || "");
+      if (req !== catalogReq.current) return;
+      setCatalog(report);
+    } catch {
+      if (req === catalogReq.current) setCatalog(null);
+    }
+  }, []);
+
+  const fetchProviders = useCallback(async () => {
+    try {
+      const p = await call("Providers");
+      setProviders(p);
+    } catch {
+      /* keep previous */
+    }
+  }, []);
+
+  const fetchMoteState = useCallback(async (dir: string) => {
+    try {
+      const state = await call("MoteStatus", dir || "");
+      setMoteState(state);
+    } catch (e) {
+      setMoteState((prev: any) => prev || { available: false, error: errText(e), configDir: "", configPath: "", credentialsPath: "", dataDir: "", sessionDb: "", skillsDir: "", archive: false, language: "en", platform: "other", activeWorkspaces: [], serverRunning: false });
+    }
+  }, []);
+
+  const fetchCommands = useCallback(async (dir: string) => {
+    if (!dir) {
+      setCommands([]);
+      return;
+    }
+    try {
+      const list = await call("CustomCommands", dir);
+      setCommands(list || []);
+    } catch {
+      setCommands([]);
+    }
+  }, []);
+
+  const fetchWorkspaces = useCallback(async (): Promise<WorkspaceInfo[]> => {
+    try {
+      const infos = await call("WorkspaceInfos");
+      const list = infos || [];
+      setWorkspaces(list);
+      return list;
+    } catch {
+      return workspacesRef.current;
+    }
+  }, []);
+
+  /* ------------------------------ runtime loading --------------------------- */
+
+  const loadRuntime = useCallback(
+    async (dir: string, sessionId: string, key: string, opts?: { optimistic?: Message | null; keepExisting?: boolean }) => {
+      const prev = runtimesRef.current[key];
+      if (!opts?.keepExisting) {
+        updateRuntimes((p) => ({
+          ...p,
+          [key]: prev?.loaded ? { ...prev, connection: prev.connection === "idle" ? "connecting" : prev.connection } : { ...emptyRuntime(dir, sessionId), loading: true },
+        }));
+      }
+      try {
+        const [history, state] = await Promise.all([call("History", dir, sessionId), call("SessionState", dir, sessionId)]);
+        const fresh = runtimeFromSnapshot(dir, sessionId, history, state, opts?.optimistic || null);
+        const existing = runtimesRef.current[key];
+        if (existing?.plan?.length) fresh.plan = existing.plan;
+        fresh.connection = existing?.connection === "connected" ? "reconnecting" : "connecting";
+        updateRuntimes((p) => ({ ...p, [key]: fresh }));
+        await call("WatchSession", dir, sessionId, history.lastSeq);
+        // ensure the session appears in the sidebar even if list refresh was in flight
+        if (!(sessionsByDirRef.current[dir] || []).some((s) => s.id === sessionId)) {
+          void fetchSessions(dir, { silent: true });
+        }
+      } catch (e) {
+        updateRuntimes((p) => {
+          const cur = p[key] || emptyRuntime(dir, sessionId);
+          if (cur.loaded) {
+            return { ...p, [key]: { ...cur, connection: "error", connectionMessage: errText(e) } };
+          }
+          return { ...p, [key]: { ...cur, loading: false, loaded: false, error: errText(e) } };
+        });
+      }
+    },
+    [fetchSessions, updateRuntimes],
+  );
+
+  /* ------------------------------- workspace ops ---------------------------- */
+
+  const selectWorkspace = useCallback(
+    (dir: string) => {
+      setActiveDir(dir);
+      const tabInDir = tabsRef.current.find((t) => sameDir(t.directory, dir));
+      setActiveKey(tabInDir ? tabInDir.key : "");
+    },
+    [setActiveDir, setActiveKey],
+  );
+
+  const addWorkspace = useCallback(async () => {
+    try {
+      const folder = await call("PickWorkspace");
+      if (!folder?.directory) return;
+      await fetchWorkspaces();
+      setActiveKey("");
+      setActiveDir(folder.directory);
+      void fetchSessions(folder.directory);
+    } catch (e) {
+      toastError(e);
+    }
+  }, [fetchSessions, fetchWorkspaces, setActiveDir, setActiveKey]);
+
+  const renameWorkspace = useCallback(
+    async (dir: string, name: string) => {
+      await call("RenameWorkspace", dir, name);
+      await fetchWorkspaces();
+    },
+    [fetchWorkspaces],
+  );
+
+  const removeWorkspace = useCallback(
+    async (dir: string) => {
+      await call("RemoveWorkspace", dir);
+      // drop tabs of that workspace
+      const doomed = tabsRef.current.filter((t) => sameDir(t.directory, dir));
+      for (const t of doomed) {
+        if (t.sessionId) void call("UnwatchSession", t.directory, t.sessionId).catch(() => {});
+      }
+      const remainingTabs = tabsRef.current.filter((t) => !sameDir(t.directory, dir));
+      setTabs(remainingTabs);
+      updateRuntimes((p) => {
+        const n = { ...p };
+        for (const t of doomed) delete n[t.key];
+        return n;
+      });
+      const infos = await fetchWorkspaces();
+      const nextDir = infos[0]?.directory || "";
+      const nextTab = remainingTabs.find((t) => sameDir(t.directory, nextDir)) || remainingTabs[0] || null;
+      setActiveDir(nextTab ? nextTab.directory : nextDir);
+      setActiveKey(nextTab ? nextTab.key : "");
+      toast("工作区已移除", "success");
+    },
+    [fetchWorkspaces, setActiveDir, setActiveKey, setTabs, updateRuntimes],
+  );
+
+  const setWorkspaceTrust = useCallback(
+    async (dir: string, trusted: boolean) => {
+      const ok = await confirmAction({
+        title: trusted ? "信任此工作区？" : "撤销项目信任？",
+        message: trusted
+          ? "Mote 将加载此文件夹中的项目规则（MOTE.md / AGENTS.md）、技能、命令、MCP 服务器、插件与 .mote/config.json。请只信任你了解的项目仓库。"
+          : "此工作区的项目规则、技能、命令、MCP 服务器与插件将停止加载。",
+        confirmLabel: trusted ? "信任工作区" : "撤销信任",
+        danger: !trusted,
+      });
+      if (!ok) return;
+      try {
+        await call("SetWorkspaceTrust", dir, trusted);
+        await fetchWorkspaces();
+        if (sameDir(dir, activeDirRef.current)) {
+          void fetchSessions(dir, { silent: true });
+          void fetchCommands(dir);
+          void fetchCatalog(dir, tabsRef.current.find((t) => t.key === activeKeyRef.current)?.sessionId || "");
+          void fetchMoteState(dir);
+        }
+        toast(trusted ? "已信任工作区" : "已撤销信任", "success");
+      } catch (e) {
+        toastError(e);
+      }
+    },
+    [fetchCatalog, fetchCommands, fetchMoteState, fetchSessions, fetchWorkspaces],
+  );
+
+  const newWorktree = useCallback(() => {
+    if (!activeDirRef.current) {
+      toast("请先添加一个工作区", "info");
+      return;
+    }
+    setWorktreeName("");
+    setWorktreeOpen(true);
+  }, []);
+
+  const submitWorktree = useCallback(async () => {
+    const name = worktreeName.trim();
+    if (!name || !activeDirRef.current) return;
+    setWorktreeBusy(true);
+    try {
+      const folder = await call("NewWorktreeTask", activeDirRef.current, name);
+      await fetchWorkspaces();
+      setWorktreeOpen(false);
+      setActiveKey("");
+      setActiveDir(folder.directory);
+      void fetchSessions(folder.directory);
+      toast(`工作树已就绪：${folder.branch || "新分支"}`, "success");
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setWorktreeBusy(false);
+    }
+  }, [fetchSessions, fetchWorkspaces, setActiveDir, setActiveKey, worktreeName]);
+
+  const activeTabSessionId = useCallback((): string => {
+    return tabsRef.current.find((t) => t.key === activeKeyRef.current)?.sessionId || "";
+  }, []);
+
+  /* --------------------------------- tabs ---------------------------------- */
+
+  const newTask = useCallback(() => {
+    const dir = activeDirRef.current || workspacesRef.current[0]?.directory || "";
+    if (!dir) {
+      void addWorkspace();
+      return;
+    }
+    const key = `draft:${Math.random().toString(36).slice(2, 10)}`;
+    const tab: OpenTab = { key, directory: dir, sessionId: "", draft: true, title: "新建任务" };
+    setTabs((prev) => [...prev, tab]);
+    setActiveKey(key);
+    if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
+  }, [addWorkspace, setActiveDir, setActiveKey, setTabs]);
+
+  const activateTab = useCallback(
+    (key: string) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab) return;
+      setActiveKey(key);
+      if (!sameDir(tab.directory, activeDirRef.current)) setActiveDir(tab.directory);
+    },
+    [setActiveDir, setActiveKey],
+  );
+
+  const closeTab = useCallback(
+    (key: string) => {
+      const list = tabsRef.current;
+      const idx = list.findIndex((t) => t.key === key);
+      if (idx < 0) return;
+      const tab = list[idx];
+      if (tab.sessionId) void call("UnwatchSession", tab.directory, tab.sessionId).catch(() => {});
+      const remaining = list.filter((t) => t.key !== key);
+      setTabs(remaining);
+      updateRuntimes((p) => {
+        const n = { ...p };
+        delete n[key];
+        return n;
+      });
+      setDraftConfigs((p) => {
+        if (!(key in p)) return p;
+        const n = { ...p };
+        delete n[key];
+        return n;
+      });
+      if (activeKeyRef.current === key) {
+        const next = remaining[idx] || remaining[idx - 1] || null;
+        setActiveKey(next ? next.key : "");
+        if (next && !sameDir(next.directory, activeDirRef.current)) setActiveDir(next.directory);
+      }
+    },
+    [setActiveDir, setActiveKey, setTabs, updateRuntimes],
+  );
+
+  const openSession = useCallback(
+    (dir: string, id: string, meta?: Session) => {
+      const existing = tabsRef.current.find((t) => t.sessionId === id && sameDir(t.directory, dir));
+      if (existing) {
+        setActiveKey(existing.key);
+        if (!sameDir(existing.directory, activeDirRef.current)) setActiveDir(existing.directory);
+        if (!runtimesRef.current[existing.key]?.loaded) void loadRuntime(existing.directory, id, existing.key);
+        return;
+      }
+      const tab: OpenTab = { key: id, directory: dir, sessionId: id, draft: false, meta, title: meta?.title };
+      setTabs((prev) => [...prev.filter((t) => t.key !== id), tab]);
+      setActiveKey(id);
+      if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
+      void loadRuntime(dir, id, id);
+    },
+    [loadRuntime, setActiveDir, setActiveKey, setTabs],
+  );
+
+  /* ------------------------------ session ops ------------------------------- */
+
+  const renameSession = useCallback(
+    async (dir: string, id: string, title: string) => {
+      await call("Rename", dir, id, title);
+      setTabs((prev) => prev.map((t) => (t.sessionId === id && sameDir(t.directory, dir) ? { ...t, title, meta: t.meta ? { ...t.meta, title } : t.meta } : t)));
+      await fetchSessions(dir, { silent: true });
+    },
+    [fetchSessions, setTabs],
+  );
+
+  const deleteSession = useCallback(
+    async (dir: string, id: string) => {
+      await call("Delete", dir, id);
+      const tab = tabsRef.current.find((t) => t.sessionId === id && sameDir(t.directory, dir));
+      if (tab) {
+        closeTab(tab.key);
+      } else {
+        void call("UnwatchSession", dir, id).catch(() => {});
+      }
+      setSessionsByDir((prev) => ({ ...prev, [dir]: (prev[dir] || []).filter((s) => s.id !== id) }));
+      await fetchSessions(dir, { silent: true });
+    },
+    [closeTab, fetchSessions],
+  );
+
+  const forkSession = useCallback(
+    async (dir: string, id: string) => {
+      const forked = await call("Fork", dir, id, "", "");
+      toast("会话已分叉", "success");
+      await fetchSessions(dir, { silent: true });
+      openSession(dir, forked.id, forked);
+    },
+    [fetchSessions, openSession],
+  );
+
+  /* ------------------------------- send / turns ----------------------------- */
+
+  const sendExisting = useCallback(
+    async (tab: OpenTab, req: PromptRequest): Promise<boolean> => {
+      const dir = tab.directory;
+      const id = tab.sessionId;
+      const key = tab.key;
+      const rt = runtimesRef.current[key];
+      const wasBusy = Boolean(rt?.busy);
+      const mode = req.queueMode === "steer" ? "steer" : "enqueue";
+      const text = req.text.trim();
+      if (mode === "steer" && !text) {
+        toastError("插话仅支持文本");
+        return false;
+      }
+      const payloadText = text || "请检查附件中的图片。";
+      const optimistic = !wasBusy ? messageFromPrompt(id, payloadText, req.images) : null;
+
+      if (!wasBusy) {
+        updateRuntimes((p) => {
+          const cur = p[key];
+          if (!cur) return p;
+          return {
+            ...p,
+            [key]: {
+              ...cur,
+              pendingUser: [...(cur.pendingUser || []), optimistic as Message],
+              busy: true,
+              stopping: false,
+              segments: [],
+              streamingUsage: null,
+              startedAt: Date.now(),
+              lastError: undefined,
+              interrupted: false,
+            },
+          };
+        });
+      }
+      try {
+        const result = await call("Prompt", dir, id, {
+          text: payloadText,
+          images: req.images,
+          queueMode: mode,
+        });
+        const cur = runtimesRef.current[key];
+        if (!cur || !cur.loaded) {
+          void loadRuntime(dir, id, key, optimistic ? { optimistic, keepExisting: true } : { keepExisting: true });
+        } else if (cur.connection === "idle" || cur.connection === "error") {
+          void call("WatchSession", dir, id, cur.lastSeq).catch(() => {});
+        }
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          return { ...p, [key]: { ...c, activeTurnId: result?.turnId || c.activeTurnId } };
+        });
+        return true;
+      } catch (e) {
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          const next = { ...c };
+          if (!wasBusy && optimistic) {
+            next.pendingUser = (c.pendingUser || []).filter((m) => m.id !== optimistic.id);
+            next.busy = false;
+            next.stopping = false;
+            next.startedAt = undefined;
+          }
+          return { ...p, [key]: next };
+        });
+        toastError(describeError(e));
+        return false;
+      }
+    },
+    [loadRuntime, updateRuntimes],
+  );
+
+  const createAndSend = useCallback(
+    async (dir: string, req: PromptRequest): Promise<boolean> => {
+      const rawText = req.text.trim();
+      const payloadText = rawText || "请检查附件中的图片。";
+      let session: Session;
+      try {
+        session = await call("Create", dir, deriveTitle(rawText));
+      } catch (e) {
+        toastError(describeError(e));
+        return false;
+      }
+      const optimistic = messageFromPrompt(session.id, payloadText, req.images);
+      const draftTab =
+        tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, dir)) ||
+        tabsRef.current.find((t) => t.draft && sameDir(t.directory, dir));
+      const oldKey = draftTab?.key || "";
+      const newTab: OpenTab = { key: session.id, directory: dir, sessionId: session.id, draft: false, meta: session, title: session.title };
+      if (draftTab) {
+        setTabs((prev) => prev.map((t) => (t.key === draftTab.key ? newTab : t)));
+      } else {
+        setTabs((prev) => [...prev.filter((t) => t.key !== newTab.key), newTab]);
+      }
+      if (oldKey) {
+        setDraftConfigs((prev) => {
+          if (!(oldKey in prev)) return prev;
+          const n = { ...prev };
+          const cfg = n[oldKey];
+          delete n[oldKey];
+          if (cfg) n[session.id] = cfg;
+          return n;
+        });
+        updateRuntimes((p) => {
+          if (!(oldKey in p)) return p;
+          const n = { ...p };
+          delete n[oldKey];
+          return n;
+        });
+      }
+      setActiveKey(session.id);
+      if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
+      const init: RuntimeState = {
+        ...emptyRuntime(dir, session.id),
+        loading: false,
+        loaded: true,
+        busy: true,
+        pendingUser: [optimistic],
+        connection: "connecting",
+        startedAt: Date.now(),
+        model: req.model ? { provider: req.model.provider, model: req.model.id } : null,
+        mode: req.mode || "",
+        thinkingLevel: req.effort || "",
+      };
+      updateRuntimes((p) => ({ ...p, [session.id]: init }));
+      setSessionsByDir((prev) => ({ ...prev, [dir]: [session, ...(prev[dir] || []).filter((s) => s.id !== session.id)] }));
+      try {
+        await call("Prompt", dir, session.id, {
+          text: payloadText,
+          images: req.images,
+          queueMode: "enqueue",
+          model: req.model || undefined,
+          mode: req.mode || undefined,
+          effort: req.effort || undefined,
+        });
+        void fetchSessions(dir, { silent: true });
+        await loadRuntime(dir, session.id, session.id, { optimistic, keepExisting: true });
+        return true;
+      } catch (e) {
+        updateRuntimes((p) => {
+          const c = p[session.id];
+          if (!c) return p;
+          return { ...p, [session.id]: { ...c, busy: false, startedAt: undefined, pendingUser: [], loaded: true, loading: false } };
+        });
+        toastError(describeError(e));
+        void fetchSessions(dir, { silent: true });
+        return false;
+      }
+    },
+    [fetchSessions, loadRuntime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
+  );
+
+  const handleSend = useCallback(
+    async (tabKey: string, req: PromptRequest): Promise<boolean> => {
+      const tab = tabsRef.current.find((t) => t.key === tabKey);
+      if (!tab) return false;
+      if (tab.draft || !tab.sessionId) {
+        const cfg = draftConfigsRef.current[tabKey] || {};
+        return createAndSend(tab.directory, {
+          text: req.text,
+          images: req.images,
+          queueMode: "enqueue",
+          model: cfg.model,
+          mode: cfg.mode,
+          effort: cfg.effort,
+        });
+      }
+      return sendExisting(tab, req);
+    },
+    [createAndSend, sendExisting],
+  );
+
+  const handleWelcomeSend = useCallback(
+    async (req: PromptRequest): Promise<boolean> => {
+      const dir = activeDirRef.current;
+      if (!dir) return false;
+      const cfg = draftConfigsRef.current["welcome"] || {};
+      const ok = await createAndSend(dir, {
+        text: req.text,
+        images: req.images,
+        queueMode: "enqueue",
+        model: cfg.model,
+        mode: cfg.mode,
+        effort: cfg.effort,
+      });
+      if (ok) {
+        setDraftConfigs((p) => {
+          if (!("welcome" in p)) return p;
+          const n = { ...p };
+          delete n.welcome;
+          return n;
+        });
+      }
+      return ok;
+    },
+    [createAndSend],
+  );
+
+  const handleStop = useCallback(() => {
+    const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+    if (!tab?.sessionId) return;
+    const key = tab.key;
+    updateRuntimes((p) => {
+      const c = p[key];
+      if (!c) return p;
+      return { ...p, [key]: { ...c, stopping: true } };
+    });
+    call("Cancel", tab.directory, tab.sessionId)
+      .catch((e) => {
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          return { ...p, [key]: { ...c, stopping: false } };
+        });
+        toastError(e);
+      });
+  }, [updateRuntimes]);
+  stoppingRef.current = handleStop;
+
+  /* --------------------------- selections & actions ------------------------- */
+
+  const activeTabForConfig = useCallback(() => {
+    return tabsRef.current.find((t) => t.key === activeKeyRef.current) || null;
+  }, []);
+
+  const selectModel = useCallback(
+    async (provider: string, model: string) => {
+      const tab = activeTabForConfig();
+      const cfgKey = tab?.key || "welcome";
+      if (!tab || tab.draft) {
+        setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), model: { provider, id: model } } }));
+        void fetchCatalog(activeDirRef.current, "");
+        return;
+      }
+      try {
+        await call("SetModel", tab.directory, tab.sessionId, provider, model);
+        updateRuntimes((p) => {
+          const c = p[tab.key];
+          if (!c) return p;
+          return { ...p, [tab.key]: { ...c, model: { provider, model } } };
+        });
+        toast(`已切换模型：${model}`, "success", 1800);
+      } catch (e) {
+        toastError(describeError(e));
+      }
+    },
+    [activeTabForConfig, fetchCatalog, updateRuntimes],
+  );
+
+  const selectEffort = useCallback(
+    async (level: string) => {
+      const tab = activeTabForConfig();
+      const cfgKey = tab?.key || "welcome";
+      if (!tab || tab.draft) {
+        setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), effort: level } }));
+        return;
+      }
+      try {
+        const applied = await call("SetEffort", tab.directory, tab.sessionId, level);
+        updateRuntimes((p) => {
+          const c = p[tab.key];
+          if (!c) return p;
+          return { ...p, [tab.key]: { ...c, thinkingLevel: applied || level } };
+        });
+        toast(`推理强度：${applied || level || "默认"}`, "success", 1600);
+      } catch (e) {
+        toastError(e);
+      }
+    },
+    [activeTabForConfig, updateRuntimes],
+  );
+
+  const selectMode = useCallback(
+    async (mode: string) => {
+      const tab = activeTabForConfig();
+      const cfgKey = tab?.key || "welcome";
+      if (!tab || tab.draft) {
+        setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), mode } }));
+        return;
+      }
+      try {
+        const applied = await call("SetMode", tab.directory, tab.sessionId, mode);
+        updateRuntimes((p) => {
+          const c = p[tab.key];
+          if (!c) return p;
+          return { ...p, [tab.key]: { ...c, mode: applied || mode } };
+        });
+        setSessionsByDir((prev) => ({
+          ...prev,
+          [tab.directory]: (prev[tab.directory] || []).map((s) => (s.id === tab.sessionId ? { ...s, permission_mode: applied || mode } : s)),
+        }));
+        toast(`权限模式：${applied || mode}`, "success", 1600);
+      } catch (e) {
+        toastError(e);
+      }
+    },
+    [activeTabForConfig, updateRuntimes],
+  );
+
+  const slashAction = useCallback(
+    async (action: string) => {
+      const tab = activeTabForConfig();
+      if (!tab?.sessionId) return;
+      try {
+        if (action === "compact") {
+          const ok = await confirmAction({
+            title: "压缩当前会话的上下文？",
+            message: "Mote 会将较早的消息总结为更紧凑的上下文，对话记录仍保持可见。",
+            confirmLabel: "压缩上下文",
+          });
+          if (!ok) return;
+          await call("Compact", tab.directory, tab.sessionId);
+          toast("上下文已压缩", "success");
+          void loadRuntime(tab.directory, tab.sessionId, tab.key);
+        } else if (action === "export") {
+          const path = await call("ExportSession", tab.directory, tab.sessionId, "markdown");
+          if (path) toast(`会话已导出到 ${path}`, "success");
+        } else if (action === "fork") {
+          await forkSession(tab.directory, tab.sessionId);
+        } else if (action === "refresh") {
+          void loadRuntime(tab.directory, tab.sessionId, tab.key);
+        }
+      } catch (e) {
+        toastError(e);
+      }
+    },
+    [activeTabForConfig, forkSession, loadRuntime],
+  );
+
+  const respondApproval = useCallback(
+    async (approvalId: string, approved: boolean, always: boolean) => {
+      const tab = activeTabForConfig();
+      if (!tab?.sessionId) return;
+      await call("AnswerApproval", tab.directory, tab.sessionId, approvalId, approved, always);
+      updateRuntimes((p) => {
+        const c = p[tab.key];
+        if (!c) return p;
+        return { ...p, [tab.key]: { ...c, approvals: c.approvals.filter((a) => a.approvalId !== approvalId) } };
+      });
+    },
+    [activeTabForConfig, updateRuntimes],
+  );
+
+  const respondAsk = useCallback(
+    async (askId: string, answer: string) => {
+      const tab = activeTabForConfig();
+      if (!tab?.sessionId) return;
+      await call("AnswerAsk", tab.directory, tab.sessionId, askId, answer);
+      updateRuntimes((p) => {
+        const c = p[tab.key];
+        if (!c) return p;
+        return { ...p, [tab.key]: { ...c, asks: c.asks.filter((a) => a.askId !== askId) } };
+      });
+    },
+    [activeTabForConfig, updateRuntimes],
+  );
+
+  const withdrawQueue = useCallback(
+    async (itemId: string) => {
+      const tab = activeTabForConfig();
+      if (!tab?.sessionId) return;
+      const removed = await call("RemoveQueueItem", tab.directory, tab.sessionId, itemId);
+      updateRuntimes((p) => {
+        const c = p[tab.key];
+        if (!c) return p;
+        return {
+          ...p,
+          [tab.key]: {
+            ...c,
+            queue: {
+              steering: c.queue.steering.filter((q) => q.id !== itemId),
+              followup: c.queue.followup.filter((q) => q.id !== itemId),
+            },
+          },
+        };
+      });
+      if (!removed) void loadRuntime(tab.directory, tab.sessionId, tab.key, { keepExisting: true });
+    },
+    [activeTabForConfig, loadRuntime, updateRuntimes],
+  );
+
+  const clearQueue = useCallback(async () => {
+    const tab = activeTabForConfig();
+    if (!tab?.sessionId) return;
+    await call("ClearQueue", tab.directory, tab.sessionId);
+    updateRuntimes((p) => {
+      const c = p[tab.key];
+      if (!c) return p;
+      return { ...p, [tab.key]: { ...c, queue: { steering: [], followup: [] } } };
+    });
+  }, [activeTabForConfig, updateRuntimes]);
+
+  const reloadActiveRuntime = useCallback(() => {
+    const tab = activeTabForConfig();
+    if (!tab?.sessionId) return;
+    void loadRuntime(tab.directory, tab.sessionId, tab.key);
+    void fetchSessions(tab.directory, { silent: true });
+    void fetchWorkspaces();
+    void fetchCatalog(tab.directory, tab.sessionId);
+  }, [activeTabForConfig, fetchCatalog, fetchSessions, fetchWorkspaces, loadRuntime]);
+
+  /* ------------------------------ watch events ------------------------------ */
+
+  const finalizeTurn = useCallback(
+    async (dir: string, sid: string, key: string, ev: any, isActive: boolean) => {
+      const payload = ev.payload || {};
+      const err = typeof payload.error === "string" ? payload.error : "";
+      const stop = typeof payload.stop_reason === "string" ? payload.stop_reason : "";
+      let history: HistoryT | null = null;
+      try {
+        history = await call("History", dir, sid);
+      } catch {
+        history = null;
+      }
+      updateRuntimes((p) => {
+        const rt = p[key];
+        if (!rt) return p;
+        const next: RuntimeState = { ...rt };
+        if (history) {
+          const persisted = history.messages || [];
+          const lastUsers = new Set(persisted.filter((m) => m.role === "user").slice(-12).map((m) => (m.content || "").trim()));
+          next.messages = persisted;
+          next.pendingUser = (rt.pendingUser || []).filter((m) => !lastUsers.has((m.content || "").trim()));
+          next.lastSeq = history.lastSeq;
+          if (!rt.busy) {
+            next.segments = [];
+            next.pendingUser = [];
+            next.awaitingDoneReload = false;
+            next.plan = rt.plan;
+          }
+        } else if (!rt.busy) {
+          next.awaitingDoneReload = false;
+        }
+        return { ...p, [key]: next };
+      });
+      void fetchSessions(dir, { silent: true });
+      void fetchWorkspaces();
+      const cur = runtimesRef.current[key];
+      const sessionTitle = cur?.sessionId
+        ? sessionsByDirRef.current[dir]?.find((s) => s.id === sid)?.title || "会话"
+        : "会话";
+      if (!isActive) {
+        const kind: SessionStatusKind = err ? "attention" : "done";
+        setStatusByKey((prev) => ({ ...prev, [sKey(dir, sid)]: kind }));
+        const snippet = history ? lastAssistantSnippet(history.messages) : "";
+        const body = err || snippet || (stop === "cancelled" ? "回合已取消" : "回合已完成");
+        void call("Notify", sessionTitle, body, dir, sid).catch(() => {});
+      } else {
+        setStatusByKey((prev) => {
+          const k = sKey(dir, sid);
+          if (!(k in prev)) return prev;
+          const n = { ...prev };
+          delete n[k];
+          return n;
+        });
+      }
+    },
+    [fetchSessions, fetchWorkspaces, updateRuntimes],
+  );
+
+  useEffect(() => {
+    const offWatch = on("sessionEvent", (wev: WatchEvent) => {
+      const dir = wev.directory;
+      const sid = wev.sessionId;
+      if (!dir || !sid) return;
+      let key = "";
+      for (const [k, rt] of Object.entries(runtimesRef.current)) {
+        if (rt.sessionId === sid && sameDir(rt.directory, dir)) {
+          key = k;
+          break;
+        }
+      }
+      if (!key) return;
+      if (wev.kind === "status") {
+        const status = wev.status === "connected" ? "connected" : wev.status === "connecting" ? "connecting" : wev.status === "error" ? "error" : wev.status === "reconnecting" ? "reconnecting" : "idle";
+        updateRuntimes((p) => {
+          const rt = p[key];
+          if (!rt) return p;
+          return { ...p, [key]: { ...rt, connection: status, connectionMessage: wev.message } };
+        });
+        return;
+      }
+      if (wev.kind === "resync") {
+        Promise.all([call("History", dir, sid), call("SessionState", dir, sid)])
+          .then(([history, state]) => {
+            const fresh = runtimeFromSnapshot(dir, sid, history, state, null);
+            fresh.plan = runtimesRef.current[key]?.plan || [];
+            fresh.connection = "connected";
+            updateRuntimes((p) => ({ ...p, [key]: fresh }));
+          })
+          .catch(() => {});
+        return;
+      }
+      const ev = wev.event;
+      if (!ev) return;
+      const cur = runtimesRef.current[key];
+      if (!cur) return;
+      const nextRt = applySessionEvent(cur, ev);
+      updateRuntimes((p) => {
+        if (!p[key]) return p;
+        return { ...p, [key]: nextRt };
+      });
+      const activeTab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+      const isActive = Boolean(activeTab && activeTab.sessionId === sid && sameDir(activeTab.directory, dir));
+
+      if (ev.type === "turn_start") {
+        setStatusByKey((prev) => {
+          const sk = sKey(dir, sid);
+          const n = { ...prev };
+          if (isActive) delete n[sk];
+          else n[sk] = "running";
+          return n;
+        });
+        void fetchSessions(dir, { silent: true });
+      } else if (ev.type === "approval_required" || ev.type === "ask_required") {
+        if (!isActive) {
+          setStatusByKey((prev) => ({ ...prev, [sKey(dir, sid)]: "attention" }));
+          const title = sessionsByDirRef.current[dir]?.find((s) => s.id === sid)?.title || "会话";
+          const body =
+            ev.type === "approval_required"
+              ? `Approval needed: ${String(ev.payload?.tool_name || "tool")}`
+              : String(ev.payload?.question || "智能体有问题需要确认");
+          void call("Notify", title, body, dir, sid).catch(() => {});
+        }
+      } else if (ev.type === "done") {
+        void finalizeTurn(dir, sid, key, ev, isActive);
+      }
+    });
+
+    const offCommand = on("command", (action: string) => {
+      if (action === "new") newTask();
+      else if (action === "schedules") {
+        setSettingsTab("automations");
+        setSettingsOpen(true);
+      } else if (action === "commands") setPaletteOpen(true);
+      else if (action === "settings") {
+        setSettingsTab("appearance");
+        setSettingsOpen(true);
+      }
+    });
+    const offOpen = on("openSession", (ref: { directory: string; session: string }) => {
+      if (ref?.directory && ref?.session) openSession(ref.directory, ref.session);
+    });
+    const offDrop = on("imageDrop", (items: ImageAttachment[]) => {
+      window.dispatchEvent(new CustomEvent("mote:add-images", { detail: items }));
+    });
+    return () => {
+      offWatch?.();
+      offCommand?.();
+      offOpen?.();
+      offDrop?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Badge count for background task completions/questions.
+  useEffect(() => {
+    const count = Object.values(statusByKey).filter((k) => k === "attention" || k === "done").length;
+    void call("Badge", count).catch(() => {});
+  }, [statusByKey]);
+
+  /* --------------------------------- startup -------------------------------- */
+
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    (async () => {
+      call("Platform")
+        .then((p) => setPlatform(p || "darwin"))
+        .catch(() => {});
+      void fetchProviders();
+      call("ReadSettings")
+        .then((s) => setSettingsDefaults(s))
+        .catch(() => {});
+      const infos = await fetchWorkspaces();
+      const dirSet = new Set(infos.map((i) => i.directory));
+
+      // Restore session tabs whose workspace and session still exist.
+      const savedTabs = tabsRef.current.filter((t) => t.sessionId && !t.draft && dirSet.has(t.directory));
+      const dirsToLoad = Array.from(new Set([...savedTabs.map((t) => t.directory), activeDirRef.current].filter((d) => d && dirSet.has(d))));
+      let restoredSessions: Record<string, Session[]> = {};
+      for (const d of dirsToLoad) {
+        const list = await fetchSessions(d, { silent: true });
+        restoredSessions[d] = list;
+      }
+      const validTabs = savedTabs
+        .filter((t) => (restoredSessions[t.directory] || []).some((s) => s.id === t.sessionId))
+        .map((t) => ({ ...t, key: t.sessionId, draft: false }));
+      setTabs(validTabs);
+      const savedActive = activeKeyRef.current;
+      const activeTab = validTabs.find((t) => t.key === savedActive) || null;
+      let chosenDir = "";
+      if (activeTab) chosenDir = activeTab.directory;
+      else if (activeDirRef.current && dirSet.has(activeDirRef.current)) chosenDir = activeDirRef.current;
+      else chosenDir = infos[0]?.directory || "";
+      setActiveDir(chosenDir);
+      setActiveKey(activeTab ? activeTab.key : "");
+      if (chosenDir) {
+        if (!restoredSessions[chosenDir]) void fetchSessions(chosenDir);
+        void fetchCatalog(chosenDir, activeTab?.sessionId || "");
+        void fetchMoteState(chosenDir);
+        void fetchCommands(chosenDir);
+      }
+      for (const tab of validTabs) {
+        void loadRuntime(tab.directory, tab.sessionId, tab.key);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // React to active workspace changes.
+  useEffect(() => {
+    if (!activeDir) return;
+    if (!sessionsByDirRef.current[activeDir] && !loadingDirs[activeDir]) void fetchSessions(activeDir, { silent: true });
+    void fetchMoteState(activeDir);
+    void fetchCommands(activeDir);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDir]);
+
+  // React to active tab changes: load runtime if needed, refresh catalog, clear unread status.
+  useEffect(() => {
+    const tab = tabsRef.current.find((t) => t.key === activeKey);
+    if (!tab) {
+      if (activeDirRef.current) void fetchCatalog(activeDirRef.current, "");
+      return;
+    }
+    if (!sameDir(tab.directory, activeDirRef.current)) setActiveDir(tab.directory);
+    if (tab.sessionId && !tab.draft) {
+      const rt = runtimesRef.current[tab.key];
+      if (!rt || (!rt.loaded && !rt.loading)) void loadRuntime(tab.directory, tab.sessionId, tab.key);
+      setStatusByKey((prev) => {
+        const sk = sKey(tab.directory, tab.sessionId);
+        if (!(sk in prev)) return prev;
+        const n = { ...prev };
+        delete n[sk];
+        return n;
+      });
+    }
+    void fetchCatalog(tab.directory, tab.sessionId || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey]);
+
+  /* ------------------------------ derived values ---------------------------- */
+
+  const activeTab = tabs.find((t) => t.key === activeKey) || null;
+  const activeRuntime = activeTab ? runtimes[activeTab.key] || null : null;
+  const activeDirSessions = sessionsByDir[activeDir] || [];
+  const activeFolder = workspaces.find((w) => w.directory === activeDir) || null;
+  const activeStatus: WorkspaceStatus | null = activeFolder?.status || null;
+  const sessionDir = activeTab?.directory || activeDir;
+  const activeSession: Session | null = activeTab?.sessionId
+    ? (sessionsByDir[sessionDir] || []).find((s) => s.id === activeTab.sessionId) || activeTab.meta || null
+    : null;
+  const composerKey = activeTab?.key || "welcome";
+  const draftCfg = draftConfigs[composerKey] || {};
+  const isDraftComposer = !activeTab || activeTab.draft;
+
+  const draftDisplayModel = draftCfg.model
+    ? { provider: draftCfg.model.provider, model: draftCfg.model.id }
+    : catalog?.active
+      ? { provider: catalog.active.provider, model: catalog.active.model }
+      : null;
+  const currentModel: { provider: string; model: string } | null = isDraftComposer
+    ? draftDisplayModel
+    : activeRuntime?.model ||
+      (activeSession ? { provider: activeSession.provider, model: activeSession.model } : null) ||
+      (catalog?.active ? { provider: catalog.active.provider, model: catalog.active.model } : null);
+  const currentEffort = isDraftComposer
+    ? draftCfg.effort ?? catalog?.active?.thinking_level ?? ""
+    : activeRuntime?.thinkingLevel ?? catalog?.active?.thinking_level ?? "";
+  const currentMode = isDraftComposer
+    ? draftCfg.mode || settingsDefaults?.permissionsMode || "auto"
+    : activeRuntime?.mode || activeSession?.permission_mode || settingsDefaults?.permissionsMode || "auto";
+  const modelLabel = currentModel ? `${currentModel.provider}/${currentModel.model}` : "";
+
+  const runtimeAvailable = moteState ? Boolean(moteState.available) && !moteState.serverError : null;
+  const runtimeError = moteState?.serverError || moteState?.error || "";
+
+  const topTabs = useMemo(
+    () =>
+      tabs.map((t) => {
+        const sess = t.sessionId ? (sessionsByDir[t.directory] || []).find((s) => s.id === t.sessionId) || t.meta : null;
+        const st = t.sessionId
+          ? statusByKey[sKey(t.directory, t.sessionId)] || (runtimes[t.key]?.busy ? "running" : null)
+          : statusByKey[sKey(t.directory, "draft:" + t.key)] || null;
+        return {
+          ...t,
+          resolvedTitle: t.draft ? t.title || "新建任务" : sess?.title || t.title || "会话",
+          status: st,
+        };
+      }),
+    [tabs, sessionsByDir, statusByKey, runtimes],
+  );
+
+  const sessionStatusForSidebar = useMemo(() => {
+    const out: Record<string, SessionStatusKind> = {};
+    for (const [k, v] of Object.entries(statusByKey)) out[k] = v;
+    const tab = activeTab;
+    if (tab?.sessionId && runtimes[tab.key]?.busy) out[sKey(tab.directory, tab.sessionId)] = "running";
+    return out;
+  }, [statusByKey, activeTab, runtimes]);
+
+  const syntheticState: SessionState | null = useMemo(() => {
+    if (!activeSession || !activeRuntime) return null;
+    return {
+      session_id: activeSession.id,
+      busy: activeRuntime.busy,
+      active_turn_id: activeRuntime.activeTurnId,
+      last_seq: activeRuntime.lastSeq,
+      draft: "",
+      provider: activeRuntime.model?.provider || activeSession.provider,
+      model: activeRuntime.model?.model || activeSession.model,
+      thinking_level: activeRuntime.thinkingLevel,
+      mode: activeRuntime.mode || activeSession.permission_mode,
+      steering: activeRuntime.queue.steering,
+      followup: activeRuntime.queue.followup,
+      pending_approvals: [],
+      pending_asks: [],
+      latest_run: activeRuntime.interrupted ? { turn_id: "", session_id: activeSession.id, status: "interrupted", created_at: "" } : undefined,
+      last_turn: activeRuntime.lastDurationMs ? { turn_id: "", stop_reason: activeRuntime.lastStopReason || "", finished_at: "", duration_ms: activeRuntime.lastDurationMs } : undefined,
+    };
+  }, [activeSession, activeRuntime]);
+
+  /* ------------------------------ UI callbacks ------------------------------ */
+
+  const openPanel = useCallback(
+    (tab: RightPanelTab) => {
+      setRightTab(tab);
+      setRightOpen(true);
+    },
+    [setRightOpen, setRightTab],
+  );
+
+  const openSettings = useCallback((tab?: string) => {
+    setSettingsTab(((tab as SettingsTab) || "appearance") as SettingsTab);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleTrustActive = useCallback(() => {
+    if (activeDirRef.current) void setWorkspaceTrust(activeDirRef.current, true);
+  }, [setWorkspaceTrust]);
+
+  const handleDataChanged = useCallback(() => {
+    void fetchWorkspaces();
+    if (activeDirRef.current) {
+      void fetchSessions(activeDirRef.current, { silent: true });
+      void fetchCatalog(activeDirRef.current, activeTabSessionId());
+      void fetchMoteState(activeDirRef.current);
+      void fetchCommands(activeDirRef.current);
+    }
+    void fetchProviders();
+    call("ReadSettings")
+      .then((s) => setSettingsDefaults(s))
+      .catch(() => {});
+    const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+    if (tab?.sessionId) {
+      // Watchers reconnect automatically after a server recycle; reload snapshot as a nudge.
+      window.setTimeout(() => {
+        if (tabsRef.current.some((t) => t.key === tab.key)) {
+          void loadRuntime(tab.directory, tab.sessionId, tab.key, { keepExisting: true });
+        }
+      }, 600);
+    }
+  }, [activeTabSessionId, fetchCatalog, fetchCommands, fetchMoteState, fetchSessions, fetchProviders, fetchWorkspaces, loadRuntime]);
+
+  const openFileInEditor = useCallback(
+    (path: string) => {
+      setRightTab("files");
+      setRightOpen(true);
+      const fire = () => {
+        window.dispatchEvent(new CustomEvent("mote:open-file", { detail: { directory: activeDirRef.current, path } }));
+      };
+      window.setTimeout(fire, 70);
+      window.setTimeout(fire, 300);
+    },
+    [setRightOpen, setRightTab],
+  );
+
+  /* ------------------------------ keyboard --------------------------------- */
+
+  useEffect(() => {
+    const isMac = platform === "darwin" || isMacPlatform();
+    const handler = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (paletteOpen) {
+        if (mod && key === "k") {
+          e.preventDefault();
+          setPaletteOpen(false);
+        }
+        return;
+      }
+      if (!mod) {
+        if (e.key === "Escape" && !settingsOpen && !worktreeOpen) {
+          const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+          if (tab && runtimesRef.current[tab.key]?.busy) {
+            e.preventDefault();
+            stoppingRef.current();
+          }
+        }
+        return;
+      }
+      if (settingsOpen) {
+        if (e.key === ",") {
+          e.preventDefault();
+          setSettingsOpen(false);
+        }
+        return;
+      }
+      if (key === "k") {
+        e.preventDefault();
+        setPaletteOpen(true);
+      } else if (key === "n" && !e.shiftKey) {
+        e.preventDefault();
+        newTask();
+      } else if (key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if ((key === "j" || e.key === "`") && !e.shiftKey) {
+        e.preventDefault();
+        setTerminalOpen((v) => !v);
+      } else if (e.key === ",") {
+        e.preventDefault();
+        openSettings();
+      } else if (e.shiftKey && key === "g") {
+        e.preventDefault();
+        openPanel("changes");
+      } else if (e.shiftKey && key === "f") {
+        e.preventDefault();
+        openPanel("files");
+      } else if (e.shiftKey && key === "e") {
+        e.preventDefault();
+        setRightOpen((v) => !v);
+      } else if (key === "w" && !e.shiftKey) {
+        e.preventDefault();
+        if (activeKeyRef.current) closeTab(activeKeyRef.current);
+      } else if (!e.shiftKey && !e.altKey && ["1", "2", "3", "4"].includes(key)) {
+        e.preventDefault();
+        if (key === "1") {
+          setSidebarOpen(true);
+          setSidebarView("sessions");
+        } else if (key === "2") {
+          openPanel("files");
+        } else if (key === "3") {
+          setSidebarOpen(true);
+          setSidebarView("search");
+        } else if (key === "4") {
+          openPanel("changes");
+        }
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [platform, paletteOpen, settingsOpen, worktreeOpen, closeTab, newTask, openPanel, openSettings, setRightOpen, setSidebarOpen, setTerminalOpen]);
+
+  /* --------------------------------- render --------------------------------- */
+
+  const isMac = platform === "darwin" || isMacPlatform();
+  const noWorkspace = workspaces.length === 0;
+
+  return (
+    <div className={cx("app-shell", isMac && "is-mac")}>
+      <nav className="rail drag-region" aria-label="主导航">
+        <div className="rail-drag" />
+        <div className="rail-group no-drag">
+          <button
+            type="button"
+            className={cx("rail-btn", sidebarOpen && sidebarView === "sessions" && "active")}
+            title={`会话 (${isMac ? "⌘1" : "Ctrl+1"})`}
+            aria-label="会话"
+            onClick={() => {
+              setSidebarView("sessions");
+              setSidebarOpen(true);
+            }}
+          >
+            <MessageSquareText size={19} />
+            {Object.values(statusByKey).some((v) => v === "attention" || v === "done") && <span className="rail-dot" />}
+          </button>
+          <button
+            type="button"
+            className={cx("rail-btn", sidebarOpen && sidebarView === "search" && "active")}
+            title={`搜索工作区 (${isMac ? "⌘3" : "Ctrl+3"})`}
+            aria-label="搜索工作区"
+            onClick={() => {
+              setSidebarView("search");
+              setSidebarOpen(true);
+            }}
+          >
+            <Search size={18} />
+          </button>
+          <div className="rail-sep" />
+          <button type="button" className="rail-btn" title="技能与 MCP" aria-label="技能与 MCP" onClick={() => openSettings("skills")}>
+            <Blocks size={18} />
+          </button>
+          <button type="button" className="rail-btn" title="规则" aria-label="规则" onClick={() => openSettings("rules")}>
+            <ScrollText size={18} />
+          </button>
+          <button type="button" className="rail-btn" title="自动化任务" aria-label="自动化任务" onClick={() => openSettings("automations")}>
+            <Clock size={18} />
+          </button>
+        </div>
+        <div className="rail-spacer" />
+        <div className="rail-bottom no-drag">
+          <button
+            type="button"
+            className="rail-btn"
+            title={effectiveTheme === "dark" ? "切换为浅色主题" : "切换为深色主题"}
+            aria-label="切换主题"
+            onClick={() => setTheme(effectiveTheme === "dark" ? "light" : "dark")}
+          >
+            {effectiveTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button type="button" className={cx("rail-btn", settingsOpen && "active")} title={`设置 (${isMac ? "⌘," : "Ctrl+,"})`} aria-label="设置" onClick={() => openSettings()}>
+            <SettingsIcon size={18} />
+          </button>
+        </div>
+      </nav>
+
+      {sidebarOpen && (
+        <Sidebar
+          activeDir={activeDir}
+          workspaces={workspaces}
+          activeFolder={activeFolder as Folder | null}
+          activeStatus={activeStatus}
+          sessions={activeDirSessions}
+          sessionsLoading={Boolean(loadingDirs[activeDir])}
+          sessionsError={sessionsError[activeDir]}
+          activeSessionId={activeSession?.id || ""}
+          statusByKey={sessionStatusForSidebar}
+          view={sidebarView}
+          onViewChange={setSidebarView}
+          onSelectSession={openSession}
+          onNewTask={newTask}
+          onSelectWorkspace={selectWorkspace}
+          onAddWorkspace={() => void addWorkspace()}
+          onRenameWorkspace={renameWorkspace}
+          onRemoveWorkspace={removeWorkspace}
+          onNewWorktree={async () => newWorktree()}
+          onTrustWorkspace={setWorkspaceTrust}
+          onRenameSession={renameSession}
+          onDeleteSession={deleteSession}
+          onForkSession={forkSession}
+          onOpenFile={openFileInEditor}
+        />
+      )}
+
+      <div className="main-col">
+        <TopBar
+          tabs={topTabs}
+          activeKey={activeKey}
+          onActivate={activateTab}
+          onClose={closeTab}
+          onNewTask={newTask}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          rightOpen={rightOpen}
+          onToggleRight={() => setRightOpen((v) => !v)}
+          branch={activeStatus?.git ? activeStatus.branch || "detached" : ""}
+          changesCount={activeStatus?.changes || 0}
+          onOpenChanges={() => openPanel("changes")}
+          terminalOpen={terminalOpen}
+          onToggleTerminal={() => setTerminalOpen((v) => !v)}
+          onOpenPalette={() => setPaletteOpen(true)}
+          isMac={isMac}
+        />
+
+        <div className="main-body">
+          <div className="center-col">
+            <div className="center-content">
+              {noWorkspace && !activeTab ? (
+                <div className="onboarding">
+                  <div className="onboarding-glow" />
+                  <div className="onboarding-card">
+                    <MoteOrb size={54} className="glow" />
+                    <h1>欢迎使用 MoteDesk</h1>
+                    <p className="onboarding-lead">
+                      为开发者打造的原生智能体桌面。打开项目即可开始并行会话、审查代码变更、管理技能与 MCP 服务器，并随时唤出终端。
+                    </p>
+                    <button type="button" className="btn btn-primary btn-lg" onClick={() => void addWorkspace()}>
+                      <FolderOpen size={16} /> 打开文件夹…
+                    </button>
+                    <div className="onboarding-features">
+                      {ONBOARDING_FEATURES.map((f) => (
+                        <div key={f.title} className="onboarding-feature">
+                          <span className="onboarding-feature-icon">{f.icon}</span>
+                          <div>
+                            <strong>{f.title}</strong>
+                            <span>{f.desc}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : activeTab ? (
+                <ChatView
+                  key={activeTab.key}
+                  tabKey={activeTab.key}
+                  dir={activeTab.directory}
+                  session={activeSession}
+                  sessionId={activeTab.sessionId}
+                  draft={activeTab.draft}
+                  runtime={activeRuntime}
+                  catalog={catalog}
+                  providers={providers}
+                  currentModel={currentModel}
+                  effort={currentEffort}
+                  mode={currentMode}
+                  commands={commands}
+                  workspaceName={activeFolder?.name || "工作区"}
+                  workspaceStatus={activeStatus}
+                  runtimeAvailable={runtimeAvailable}
+                  runtimeError={runtimeError}
+                  onSend={(req) => handleSend(activeTab.key, req)}
+                  onStop={handleStop}
+                  onSelectModel={selectModel}
+                  onSelectEffort={selectEffort}
+                  onSelectMode={selectMode}
+                  onSlashAction={slashAction}
+                  onRespondApproval={respondApproval}
+                  onRespondAsk={respondAsk}
+                  onWithdrawQueue={withdrawQueue}
+                  onClearQueue={clearQueue}
+                  onForked={(forked) => {
+                    const dir = forked.workspace || activeTab.directory;
+                    void fetchSessions(dir, { silent: true });
+                    openSession(dir, forked.id, forked);
+                  }}
+                  onRuntimeReload={reloadActiveRuntime}
+                  onOpenSettings={openSettings}
+                  onTrust={handleTrustActive}
+                  onOpenPanel={openPanel}
+                />
+              ) : activeDir ? (
+                <div className="chat chat-draft welcome">
+                  <div className="chat-scroll">
+                    <div className="chat-draft-inner">
+                      <DraftHero
+                        workspaceName={activeFolder?.name}
+                        workspaceStatus={activeStatus}
+                        onTrust={handleTrustActive}
+                        onPickSuggestion={(prompt) => {
+                          setWelcomePrefill(prompt);
+                          setWelcomePrefillNonce((n) => n + 1);
+                        }}
+                      />
+                      <div className="draft-composer">
+                        <Composer
+                          dir={activeDir}
+                          sessionId=""
+                          busy={false}
+                          catalog={catalog}
+                          providers={providers}
+                          currentModel={currentModel}
+                          effort={currentEffort}
+                          mode={currentMode}
+                          commands={commands}
+                          hero
+                          autoFocus
+                          prefill={welcomePrefill}
+                          prefillNonce={welcomePrefillNonce}
+                          onSend={(req) => handleWelcomeSend(req)}
+                          onStop={() => {}}
+                          onSelectModel={selectModel}
+                          onSelectEffort={selectEffort}
+                          onSelectMode={selectMode}
+                          onSlashAction={(action) => {
+                            if (action === "clear") return;
+                            const prompt =
+                              action === "compact"
+                                ? "总结我们目前的进展与关键决策，并建议下一步具体行动。"
+                                : action === "export"
+                                  ? "生成一份关于当前工作区与当前工作的简要状态报告。"
+                                  : action === "fork"
+                                    ? "为当前工作提出一个更清晰的替代方案。"
+                                    : "";
+                            if (prompt) void handleWelcomeSend({ text: prompt, queueMode: "enqueue" });
+                          }}
+                          onOpenProviders={() => openSettings("providers")}
+                        />
+                      </div>
+                      {activeDirSessions.length > 0 && (
+                        <div className="welcome-recent">
+                          <div className="section-label">继续之前的会话</div>
+                          <div className="welcome-recent-list">
+                            {activeDirSessions.slice(0, 3).map((s) => (
+                              <button key={s.id} type="button" className="welcome-recent-item" onClick={() => openSession(activeDir, s.id, s)}>
+                                <span className="welcome-recent-dot" />
+                                <span className="truncate">{s.title || "未命名会话"}</span>
+                                {s.model && <span className="welcome-recent-model">{s.model}</span>}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="chat chat-centered">
+                  <Spinner />
+                </div>
+              )}
+            </div>
+            <TerminalDrawer
+              open={terminalOpen}
+              onClose={() => setTerminalOpen(false)}
+              dir={activeDir}
+              theme={effectiveTheme}
+              height={termHeight}
+              onHeightChange={(h) => setTermHeight(h)}
+            />
+          </div>
+
+          {rightOpen && activeDir && (
+            <RightPanel
+              dir={activeDir}
+              session={activeSession}
+              sessionState={syntheticState}
+              messages={activeRuntime?.messages || []}
+              plan={activeRuntime?.plan || []}
+              busy={Boolean(activeRuntime?.busy)}
+              tab={rightTab}
+              onTabChange={(tab) => setRightTab(tab)}
+              onClose={() => setRightOpen(false)}
+              onChanged={handleDataChanged}
+              onOpenSession={(s) => openSession(s.workspace || activeDir, s.id, s)}
+            />
+          )}
+        </div>
+
+        <StatusBar
+          workspaceName={activeFolder?.name || "无工作区"}
+          status={activeStatus}
+          runtime={activeRuntime}
+          modelLabel={currentModel?.model || ""}
+          mode={currentMode}
+          moteState={moteState}
+          onOpenChanges={() => openPanel("changes")}
+          onOpenSettings={() => openSettings("about")}
+        />
+      </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        dir={activeDir}
+        platform={platform}
+        theme={theme}
+        sessions={activeDirSessions}
+        workspaces={workspaces}
+        activeDir={activeDir}
+        activeSessionId={activeSession?.id || ""}
+        onSelectSession={(dir, id) => openSession(dir, id)}
+        onNewTask={newTask}
+        onSwitchWorkspace={selectWorkspace}
+        onAddWorkspace={() => void addWorkspace()}
+        onOpenSettings={openSettings}
+        onOpenPanel={openPanel}
+        onToggleTerminal={() => setTerminalOpen((v) => !v)}
+        onSetTheme={(t) => setTheme(t)}
+        onNewWorktree={newWorktree}
+        onRefreshAll={handleDataChanged}
+        onOpenFile={openFileInEditor}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        dir={activeDir}
+        theme={theme}
+        accent={accent}
+        onChangeTheme={(t) => setTheme(t)}
+        onChangeAccent={(a) => setAccent(a)}
+        onClose={() => setSettingsOpen(false)}
+        onDataChanged={handleDataChanged}
+      />
+
+      <Modal
+        open={worktreeOpen}
+        onClose={() => !worktreeBusy && setWorktreeOpen(false)}
+        title="新建工作树任务"
+        subtitle="基于新分支创建一个隔离的 Git 工作树，让当前任务不影响你现有的工作区。"
+        icon={<GitBranch size={18} />}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" disabled={worktreeBusy} onClick={() => setWorktreeOpen(false)}>
+              取消
+            </button>
+            <button type="button" className="btn btn-primary" disabled={worktreeBusy || !worktreeName.trim()} onClick={() => void submitWorktree()}>
+              {worktreeBusy ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <GitBranch size={14} />}
+              创建工作树
+            </button>
+          </>
+        }
+      >
+        <div className="field">
+          <span className="field-label">任务 / 分支名称</span>
+          <input
+            className="input"
+            autoFocus
+            placeholder="例如 refactor-auth"
+            value={worktreeName}
+            onChange={(e) => setWorktreeName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && worktreeName.trim() && !worktreeBusy) void submitWorktree();
+            }}
+          />
+          <span className="field-hint">
+            将基于最新提交创建类似 <span className="mono">mote/{worktreeName.trim() ? worktreeName.trim().replace(/\s+/g, "-").toLowerCase() : "task"}</span> 的分支并添加为工作区。
+          </span>
+        </div>
+      </Modal>
+
+      <TooltipLayer />
+      <Toaster />
+      <ConfirmHost />
+    </div>
+  );
+}

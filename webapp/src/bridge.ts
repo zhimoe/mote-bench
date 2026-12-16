@@ -1,0 +1,192 @@
+import type * as T from "./types";
+
+declare global {
+  interface Window {
+    mygo?: {
+      call(method: string, ...args: unknown[]): Promise<any>;
+      on(event: string, handler: (payload: any) => void): void;
+    };
+  }
+}
+
+export const isDesktop = typeof window !== "undefined" && Boolean(window.mygo);
+
+let mockModule: Promise<typeof import("./mock")> | null = null;
+function mock() {
+  if (!mockModule) mockModule = import("./mock");
+  return mockModule;
+}
+
+/** Call a Go Desktop method. Falls back to the in-browser demo host outside MyGo. */
+export async function call<K extends keyof DesktopApi>(
+  method: K,
+  ...args: DesktopApi[K] extends (...a: infer A) => any ? A : never
+): Promise<DesktopApi[K] extends (...a: any) => Promise<infer R> ? R : never> {
+  if (window.mygo) {
+    return window.mygo.call("Desktop." + String(method), ...args);
+  }
+  const m = await mock();
+  return (m.mockCall as any)(String(method), ...args);
+}
+
+export function on(event: string, handler: (payload: any) => void): () => void {
+  if (window.mygo) {
+    window.mygo.on(event, handler);
+    return () => {
+      /* mygo has no off; listeners live for the page lifetime */
+    };
+  }
+  let disposed = false;
+  void mock().then((m) => {
+    if (!disposed) m.mockOn(event, handler);
+  });
+  return () => {
+    disposed = true;
+  };
+}
+
+/** Typed surface of Desktop methods exposed to the UI. */
+export interface DesktopApi {
+  // workspaces
+  Workspaces(): Promise<T.Folder[]>;
+  WorkspaceInfos(): Promise<T.WorkspaceInfo[]>;
+  PickWorkspace(): Promise<T.Folder | null>;
+  RenameWorkspace(dir: string, name: string): Promise<void>;
+  RemoveWorkspace(dir: string): Promise<void>;
+  WorkspaceStatus(dir: string): Promise<T.WorkspaceStatus>;
+  SetWorkspaceTrust(dir: string, trusted: boolean): Promise<void>;
+  NewWorktreeTask(dir: string, name: string): Promise<T.Folder>;
+  RemoveWorktree(dir: string): Promise<void>;
+
+  // runtime
+  MoteStatus(dir: string): Promise<T.MoteState>;
+  Diagnostics(dir: string): Promise<T.Diagnostics>;
+  ExportDiagnostics(dir: string): Promise<string>;
+  InstallMote(): Promise<T.MoteState>;
+  RefreshMote(): Promise<T.MoteState>;
+  ChooseMote(reset: boolean): Promise<void>;
+  Relaunch(): Promise<void>;
+  Platform(): Promise<string>;
+  Version(): Promise<string>;
+  OpenLink(url: string): Promise<void>;
+  OpenPath(path: string): Promise<void>;
+  RevealMoteConfig(): Promise<void>;
+
+  // sessions
+  Sessions(dir: string, search: string): Promise<T.Session[]>;
+  SearchSessions(dir: string, query: string): Promise<T.SessionSearchHit[]>;
+  Create(dir: string, title: string): Promise<T.Session>;
+  Rename(dir: string, id: string, title: string): Promise<void>;
+  Delete(dir: string, id: string): Promise<void>;
+  History(dir: string, id: string): Promise<T.History>;
+  SessionState(dir: string, id: string): Promise<T.SessionState>;
+  WatchSession(dir: string, id: string, lastSeq: number): Promise<void>;
+  UnwatchSession(dir: string, id: string): Promise<void>;
+  Prompt(dir: string, id: string, req: T.PromptRequest): Promise<T.PromptResult>;
+  Steer(dir: string, id: string, text: string): Promise<void>;
+  FollowUp(dir: string, id: string, text: string): Promise<void>;
+  Cancel(dir: string, id: string): Promise<void>;
+  Queue(dir: string, id: string): Promise<T.QueueState>;
+  RemoveQueueItem(dir: string, id: string, itemId: string): Promise<boolean>;
+  ClearQueue(dir: string, id: string): Promise<void>;
+  AnswerApproval(dir: string, id: string, approvalId: string, approved: boolean, always: boolean): Promise<void>;
+  AnswerAsk(dir: string, id: string, askId: string, answer: string): Promise<void>;
+  ModelsCatalog(dir: string, sessionId: string): Promise<T.ModelsReport>;
+  SetModel(dir: string, session: string, provider: string, model: string): Promise<T.ModelRef>;
+  SetMode(dir: string, session: string, mode: string): Promise<string>;
+  SetEffort(dir: string, session: string, level: string): Promise<string>;
+  Compact(dir: string, id: string): Promise<{ head_event_id: string }>;
+  Fork(dir: string, id: string, messageId: string, title: string): Promise<T.Session>;
+  Clone(dir: string, id: string): Promise<T.Session>;
+  RewindPreview(dir: string, id: string, messageId: string): Promise<T.RewindPreview>;
+  Rewind(dir: string, id: string, messageId: string): Promise<T.RewindResult>;
+  ExportSession(dir: string, id: string, format: string): Promise<string>;
+  SessionUsage(dir: string, id: string): Promise<T.UsageReport>;
+  Traces(dir: string, id: string): Promise<T.TurnTrace[]>;
+  RuntimeAudit(dir: string, id: string, limit: number): Promise<T.AuditEvent[]>;
+  Agents(dir: string, id: string): Promise<T.Session[]>;
+  AgentReport(dir: string, id: string, agentId: string): Promise<T.AgentReport>;
+  SteerAgent(dir: string, id: string, agentId: string, text: string): Promise<void>;
+  StopAgent(dir: string, id: string, agentId: string): Promise<boolean>;
+
+  // artifacts & images
+  Artifacts(dir: string, id: string): Promise<T.Artifact[]>;
+  PickUpload(dir: string, id: string): Promise<T.Artifact>;
+  UploadFile(dir: string, id: string, name: string, dataBase64: string): Promise<T.Artifact>;
+  ArtifactPreview(dir: string, id: string, artifactId: string): Promise<T.ArtifactPreview>;
+  SaveArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
+  PickImages(dir: string): Promise<T.ImageAttachment[]>;
+  FileToImageAttachment(path: string): Promise<T.ImageAttachment>;
+
+  // providers & settings
+  Providers(): Promise<T.ProvidersState>;
+  SaveProvider(input: T.ProviderInput): Promise<T.ProvidersState>;
+  SetDefaultProvider(id: string): Promise<T.ProvidersState>;
+  TestProvider(input: T.ProviderInput): Promise<T.ProviderTestResult>;
+  ReadSettings(): Promise<T.RuntimeSettings>;
+  SaveSettings(settings: T.RuntimeSettings): Promise<T.RuntimeSettings>;
+  RawConfig(): Promise<string>;
+  SaveRawConfig(text: string): Promise<string>;
+
+  // MCP, skills, rules, commands
+  MCPState(dir: string): Promise<T.MCPState>;
+  SaveMCPServer(srv: T.MCPServer): Promise<void>;
+  DeleteMCPServer(name: string): Promise<void>;
+  SkillsLibrary(dir: string): Promise<T.SkillsLibrary>;
+  SaveSkill(dir: string, scope: string, name: string, description: string, body: string): Promise<T.SkillRecord>;
+  DeleteSkill(dir: string, scope: string, folderName: string): Promise<void>;
+  RulesState(dir: string): Promise<T.RulesState>;
+  SaveGlobalRules(text: string): Promise<void>;
+  SaveWorkspaceRule(dir: string, name: string, text: string): Promise<void>;
+  DeleteWorkspaceRule(dir: string, name: string): Promise<void>;
+  CustomCommands(dir: string): Promise<T.CustomCommandView[]>;
+
+  // files, git, terminal, schedules, checkpoints, browser, audit
+  Files(dir: string, path: string): Promise<T.Entry[]>;
+  Preview(dir: string, path: string): Promise<T.Preview>;
+  SaveFile(dir: string, path: string, revision: string, text: string, rows?: string[][] | null): Promise<void>;
+  CreateFile(dir: string, path: string, text: string): Promise<void>;
+  DeleteFile(dir: string, path: string): Promise<void>;
+  RenameFile(dir: string, oldPath: string, newPath: string): Promise<void>;
+  SearchFiles(dir: string, query: string, limit: number): Promise<T.SearchMatch[]>;
+  ListFiles(dir: string): Promise<string[]>;
+  Reveal(dir: string, path: string): Promise<void>;
+  Changes(dir: string, id: string): Promise<T.ChangeSet>;
+  SessionDiff(dir: string, id: string, messageId: string): Promise<T.SessionDiff>;
+  Hunks(dir: string, file: string): Promise<T.Hunk[]>;
+  ApplyHunk(dir: string, file: string, rev: string, index: number, revert: boolean): Promise<void>;
+  StageFile(dir: string, file: string): Promise<void>;
+  UnstageFile(dir: string, file: string): Promise<void>;
+  RevertFile(dir: string, file: string, untracked: boolean): Promise<void>;
+  Commit(dir: string, message: string): Promise<string>;
+  CommitStaged(dir: string, message: string): Promise<string>;
+  CreatePR(dir: string, title: string, body: string): Promise<string>;
+  GitHistory(dir: string): Promise<T.Repository>;
+  CompareGit(dir: string, base: string, head: string): Promise<string>;
+  SwitchBranch(dir: string, name: string, head: string, create: boolean): Promise<void>;
+  TerminalOpen(dir: string, cols: number, rows: number): Promise<T.TerminalSessionInfo>;
+  TerminalWrite(id: string, data: string): Promise<void>;
+  TerminalResize(id: string, cols: number, rows: number): Promise<void>;
+  TerminalClose(id: string): Promise<void>;
+  Schedules(): Promise<T.Schedule[]>;
+  SaveSchedule(task: Partial<T.Schedule>): Promise<T.Schedule>;
+  DeleteSchedule(id: string): Promise<void>;
+  RunScheduleNow(id: string): Promise<void>;
+  ValidateCron(expr: string): Promise<number>;
+  OpenAtLogin(): Promise<boolean>;
+  SetOpenAtLogin(enabled: boolean): Promise<void>;
+  Checkpoints(dir: string, session: string): Promise<T.Checkpoint[]>;
+  PreviewCheckpoint(dir: string, session: string, id: string): Promise<T.CheckpointPreview>;
+  RestoreCheckpoint(dir: string, session: string, id: string, revision: string): Promise<void>;
+  SaveCheckpoint(dir: string, session: string, label: string): Promise<void>;
+  BrowserStatus(): Promise<T.BrowserStatus>;
+  SetNativeTheme(theme: string): Promise<void>;
+  Language(): Promise<string>;
+  SetLanguage(language: string): Promise<void>;
+  MotePath(): Promise<string>;
+  AuditLog(q: Record<string, unknown>): Promise<unknown>;
+  ExportAudit(q: Record<string, unknown>, format: string): Promise<string>;
+  Notify(title: string, body: string, directory: string, session: string): Promise<void>;
+  Badge(count: number): Promise<void>;
+  TakePendingNotification(): Promise<{ directory: string; session: string } | null>;
+}

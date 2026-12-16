@@ -1,0 +1,1388 @@
+/* =========================================================================
+   MoteDesk "Lumen / Nocturne" — unified surface, typography & interaction
+   layer. Loaded last so every view shares the same visual language.
+   ========================================================================= */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+/* ------------------------------- app shell ------------------------------- */
+
+.app-shell {
+  background: var(--bg) !important;
+  color: var(--text);
+}
+
+/* macOS traffic lights: mygo exposes the controls' footprint as CSS variables.
+   Size the rail to hold them completely, so the sidebar and its workspace
+   switcher always start to the right of the traffic lights. */
+.app-shell.is-mac {
+  /* Keep a breathing gap between the green zoom button and the rail border. */
+  --rail-w: max(56px, calc(var(--mygo-titlebar-inset-left, 0px) + 10px));
+}
+
+.rail {
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.rail-drag {
+  height: max(44px, calc(var(--mygo-titlebar-controls-bottom, 0px) + 8px));
+  flex-basis: max(44px, calc(var(--mygo-titlebar-controls-bottom, 0px) + 8px));
+}
+
+.rail-group,
+.rail-bottom {
+  gap: 4px;
+}
+
+.rail-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  color: var(--muted);
+  transition: background var(--speed) var(--ease), color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+}
+
+.rail-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-btn:active {
+  transform: none;
+}
+
+.rail-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border);
+}
+
+:root[data-theme="dark"] .rail-btn.active {
+  background: var(--surface-2);
+}
+
+.rail-sep {
+  width: 22px;
+  background: var(--border);
+  margin: 6px 0;
+}
+
+.rail-dot {
+  top: 8px;
+  right: 8px;
+  box-shadow: 0 0 0 2px var(--bg-2);
+}
+
+.rail-badge {
+  background: var(--amber);
+  color: #241602;
+  box-shadow: 0 0 0 1.5px var(--bg-2);
+}
+
+/* --------------------------------- sidebar -------------------------------- */
+
+.sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.sidebar-head {
+  padding: 13px 10px 8px;
+}
+
+.ws-switch {
+  border-radius: 11px;
+  padding: 6px 8px;
+  gap: 10px;
+  border-color: transparent;
+}
+
+.ws-switch:hover,
+.ws-switch.open {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+
+.ws-avatar {
+  width: 32px;
+  height: 32px;
+  flex-basis: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-ink);
+  box-shadow: none;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.ws-avatar.sm {
+  width: 26px;
+  height: 26px;
+  flex-basis: 26px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+
+.ws-name {
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: -0.008em;
+}
+
+.ws-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ws-changes {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.ws-menu,
+.session-menu,
+.menu {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+.ws-menu {
+  top: 60px;
+  border-radius: 13px;
+  padding: 6px;
+}
+
+.ws-menu-item {
+  border-radius: 8px;
+  padding: 7px;
+}
+
+.ws-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.ws-menu-item.active {
+  background: var(--accent-soft);
+}
+
+.ws-tag {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sidebar-actions {
+  padding: 4px 10px 9px;
+  gap: 8px;
+}
+
+.new-task-btn {
+  height: 40px;
+  padding: 0 8px;
+  gap: 9px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  transition: background var(--speed) var(--ease), border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+}
+
+.new-task-btn:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+  filter: none;
+}
+
+.new-task-btn:active {
+  transform: none;
+}
+
+.new-task-btn .new-task-label {
+  font-size: 12.8px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.new-task-btn .new-task-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.new-task-plus {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-faint);
+  color: var(--muted);
+}
+
+.mote-orb {
+  color: var(--accent-contrast);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent) 55%, color-mix(in srgb, var(--accent-2) 86%, var(--accent)));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px -6px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+:root[data-theme="dark"] .mote-orb {
+  color: #0e1020;
+}
+
+.mote-orb.glow {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 28px -12px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.sidebar-search {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  height: 34px;
+  transition: background var(--speed) var(--ease), border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+}
+
+.sidebar-search:focus-within {
+  background: var(--surface);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-softer);
+}
+
+.sidebar-search-input {
+  font-size: 12px;
+}
+
+.sidebar-search-input::placeholder {
+  color: var(--faint);
+}
+
+.sidebar-body {
+  padding: 2px 8px 10px;
+}
+
+.sidebar-group-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  padding: 12px 8px 5px;
+}
+
+.session-row {
+  border-radius: 10px;
+  margin-bottom: 1px;
+}
+
+.session-row:hover {
+  background: var(--surface-hover);
+}
+
+.session-row.active {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+:root[data-theme="dark"] .session-row.active {
+  background: var(--surface-2);
+}
+
+.session-row.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.session-title {
+  font-size: 12.6px;
+}
+
+.session-row.active .session-title {
+  font-weight: 600;
+}
+
+.session-meta {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.sidebar-empty,
+.sidebar-empty-title {
+  color: var(--muted);
+}
+
+.sidebar-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-faint);
+  font-size: 10.5px;
+  color: var(--faint);
+  background: transparent;
+}
+
+/* remove duplicate palette hint from sidebar footer */
+.sidebar-foot-hint {
+  display: none;
+}
+
+/* --------------------------------- topbar --------------------------------- */
+
+.topbar {
+  height: var(--topbar-h);
+  flex-basis: var(--topbar-h);
+  padding: 0 12px 0 8px;
+  gap: 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.topbar-left {
+  gap: 2px;
+}
+
+.topbar-sidebar-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.topbar-tabs {
+  padding: 7px 0;
+  gap: 2px;
+}
+
+.tab {
+  height: 32px;
+  border-radius: 8px;
+  padding: 0 5px 0 10px;
+  color: var(--muted);
+  font-size: 12.3px;
+  font-weight: 500;
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.tab.active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 580;
+  box-shadow: var(--shadow-sm);
+}
+
+:root[data-theme="dark"] .tab.active {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.tab-new {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  margin-left: 2px;
+}
+
+.topbar-right {
+  gap: 6px;
+}
+
+.topbar-branch {
+  height: 28px;
+  border-radius: 8px;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.3px;
+}
+
+.topbar-branch:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.topbar-tools {
+  gap: 1px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.topbar-tool {
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.topbar-tool:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.topbar-tool.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.topbar-palette {
+  height: 28px;
+  padding: 0 8px;
+  gap: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.topbar-palette:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.topbar-palette-key {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+/* ------------------------------- status bar ------------------------------ */
+
+.statusbar {
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.8px;
+}
+
+.statusbar-item {
+  height: 20px;
+  font-size: 10.8px;
+  border-radius: 5px;
+}
+
+.statusbar-ws-dot {
+  box-shadow: none;
+}
+
+/* ------------------------------- right panel ------------------------------ */
+
+.rp {
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  box-shadow: none;
+  flex-basis: 420px;
+  width: 420px;
+}
+
+.rp-head {
+  height: 46px;
+  padding: 0 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.rp-tabs {
+  gap: 2px;
+}
+
+.rp-tab {
+  height: 38px;
+  min-width: 58px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.rp-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+
+.rp-tab.active {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+:root[data-theme="dark"] .rp-tab.active {
+  background: var(--surface-2);
+}
+
+.rp-tab.active::after {
+  display: none;
+}
+
+.rp-tab.active .rp-tab-icon svg {
+  filter: none;
+  color: var(--accent-ink);
+}
+
+.rp-tab-label {
+  font-size: 9.8px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.rp-tab-badge {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+.rp-toolbar {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border-faint);
+  padding: 0 10px 0 14px;
+  height: 40px;
+}
+
+.rp-toolbar-icon {
+  color: var(--accent-ink);
+}
+
+.rp-pane {
+  background: var(--panel);
+}
+
+/* ------------------------------ shared cards ------------------------------ */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.card-elevated {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.btn {
+  border-radius: 8px;
+  font-weight: 550;
+}
+
+.btn-primary {
+  background: var(--grad-accent);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--grad-accent);
+  filter: brightness(1.04);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.icon-btn {
+  border-radius: 8px;
+}
+
+.input,
+.textarea,
+.select {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 8px;
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-softer);
+  outline: none;
+}
+
+.segmented {
+  background: var(--surface-2);
+  border-color: var(--border);
+  border-radius: 9px;
+}
+
+.seg-option {
+  border-radius: 6px;
+}
+
+.seg-option[aria-selected="true"],
+.seg-option.active {
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.menu {
+  border-radius: 12px;
+  padding: 5px;
+}
+
+.menu-item {
+  border-radius: 7px;
+  min-height: 30px;
+  font-size: 12.4px;
+}
+
+.menu-label {
+  color: var(--faint);
+}
+
+/* --------------------------------- chat ----------------------------------- */
+
+.chat {
+  background: transparent;
+}
+
+.chat-scroll {
+  scrollbar-gutter: stable;
+}
+
+.chat-inner {
+  width: min(100%, 860px);
+  padding: 26px 32px 28px;
+  gap: 20px;
+}
+
+.draft-title {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--text);
+  font-weight: 720;
+  letter-spacing: -0.03em;
+}
+
+.draft-sub {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.draft-chip {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--muted);
+  padding: 3px 9px 3px 4px;
+}
+
+.draft-chip kbd {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-2);
+}
+
+.draft-suggestions {
+  gap: 10px;
+}
+
+.draft-suggestion {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 12px;
+  padding: 12px 13px;
+  box-shadow: none;
+}
+
+.draft-suggestion:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  transform: none;
+  box-shadow: var(--shadow-md);
+}
+
+.draft-suggestion-icon {
+  width: 32px;
+  height: 32px;
+  flex-basis: 32px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--accent-ink);
+}
+
+.draft-suggestion-text strong {
+  font-size: 12.6px;
+  font-weight: 600;
+}
+
+.draft-suggestion-text small {
+  color: var(--muted);
+}
+
+.composer {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  padding: 11px 11px 8px;
+}
+
+.composer.composer-hero {
+  border-radius: 16px;
+  padding: 14px 14px 10px;
+  box-shadow: var(--shadow-md);
+}
+
+.composer:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-softer), var(--shadow-sm);
+}
+
+.composer.composer-hero:focus-within {
+  box-shadow: 0 0 0 3px var(--accent-softer), var(--shadow-md);
+}
+
+.composer.is-busy {
+  border-color: var(--accent-line);
+}
+
+.composer-input {
+  font-size: 14px;
+}
+
+.composer-hero .composer-input {
+  font-size: 14.5px;
+}
+
+.composer-bar {
+  gap: 6px;
+}
+
+.composer-tool {
+  height: 28px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+
+.composer-tool:hover,
+.composer-tool.open {
+  background: var(--surface-hover);
+}
+
+.composer-tool-provider {
+  background: var(--surface-2);
+  color: var(--faint);
+}
+
+.composer-tool-label {
+  color: var(--text-2);
+}
+
+.composer-send {
+  border-radius: 9px;
+  background: var(--grad-accent);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.composer-send:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: none;
+}
+
+.composer-send:disabled {
+  background: var(--surface-2);
+  color: var(--faint);
+  box-shadow: none;
+}
+
+.composer-queue-toggle {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.composer-queue-opt.active {
+  background: var(--surface);
+}
+
+.composer-popover,
+.composer-menu {
+  background: var(--panel-solid);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+}
+
+.composer-popover {
+  background: var(--panel-solid);
+  border-color: var(--border-strong);
+}
+
+.composer-menu-item {
+  border-radius: 7px;
+}
+
+/* messages */
+.msg-user-row {
+  gap: 4px;
+}
+
+.msg-user-bubble {
+  border-radius: 14px 14px 4px 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  padding: 10px 14px;
+}
+
+:root[data-theme="dark"] .msg-user-bubble {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.msg-user-row.is-steer .msg-user-bubble {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.msg-user-text {
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.assistant-avatar {
+  flex-basis: 26px;
+  margin-top: 1px;
+}
+
+.assistant-name {
+  font-size: 12.4px;
+  font-weight: 620;
+}
+
+.assistant-model {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.assistant-text {
+  font-size: 13.7px;
+  line-height: 1.68;
+}
+
+.assistant-live-badge {
+  color: var(--accent-ink);
+}
+
+.thinking-block {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.thinking-block.open {
+  background: var(--surface-2);
+}
+
+.tool-card {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 11px;
+}
+
+.tool-card:hover {
+  border-color: var(--border-strong);
+}
+
+.tool-card.tool-running {
+  border-color: var(--accent-line);
+}
+
+.tool-icon {
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+
+.tool-head {
+  padding: 8px 10px;
+}
+
+.interaction-stack {
+  gap: 8px;
+}
+
+.appr-card,
+.ask-card {
+  border-radius: 13px;
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.appr-card {
+  border-color: color-mix(in srgb, var(--amber) 32%, var(--border));
+}
+
+.ask-card {
+  border-color: var(--accent-line);
+}
+
+.appr-actions,
+.ask-actions {
+  background: var(--surface-2);
+}
+
+.appr-preview {
+  background: var(--code-bg);
+  border-color: var(--border);
+}
+
+.plan-strip {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 11px;
+}
+
+.queue-tray {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+/* --------------------------------- overlays ------------------------------- */
+
+.cmdk-backdrop {
+  background: var(--overlay);
+}
+
+.cmdk-panel {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+}
+
+.cmdk-panel::before {
+  display: none;
+}
+
+.cmdk-search {
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cmdk-input {
+  font-size: 14.5px;
+}
+
+.cmdk-group-label {
+  color: var(--faint);
+}
+
+.cmdk-item.selected,
+.cmdk-item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.modal-backdrop {
+  background: var(--overlay);
+}
+
+.modal {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  box-shadow: var(--shadow-lg);
+}
+
+.toast-item {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: 11px;
+  box-shadow: var(--shadow-lg);
+}
+
+/* --------------------------------- terminal ------------------------------- */
+
+.term-drawer {
+  background: var(--panel-solid);
+  border-top: 1px solid var(--border);
+}
+
+/* -------------------------------- tooltip --------------------------------- */
+
+.desktop-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 320px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  border: 1px solid var(--tooltip-border);
+  box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.desktop-tooltip.visible {
+  opacity: 1;
+}
+
+.desktop-tooltip.wrap {
+  white-space: normal;
+}
+
+/* --------------------------------- responsive ------------------------------ */
+
+@media (max-width: 1200px) {
+  .rp {
+    flex-basis: 380px;
+    width: 380px;
+    min-width: 340px;
+  }
+  .chat-inner {
+    padding: 22px 22px 24px;
+  }
+}
+
+/* ------------------------- welcome / composer polish ---------------------- */
+
+.composer-tool-provider {
+  display: none;
+}
+
+.composer-tool {
+  max-width: 240px;
+}
+
+.composer-tool-label {
+  max-width: 170px;
+}
+
+.welcome-recent {
+  margin-top: 20px;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.welcome-recent .section-label {
+  align-self: center;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+}
+
+.welcome-recent-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.welcome-recent-item {
+  width: 100%;
+  max-width: none;
+  height: 36px;
+  padding: 0 11px;
+  gap: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  justify-content: flex-start;
+}
+
+.welcome-recent-item:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.welcome-recent-item > .truncate {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.welcome-recent-model {
+  max-width: 84px;
+  font-size: 10.5px;
+}
+
+@media (max-width: 1180px) {
+  .welcome-recent-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ------------------------------ appearance tab ---------------------------- */
+
+.settings-mini {
+  --mini-bg: #111215;
+  --mini-panel: #191a1f;
+  --mini-border: rgba(255, 255, 255, 0.08);
+  --mini-block: rgba(255, 255, 255, 0.12);
+  --mini-soft: rgba(255, 255, 255, 0.06);
+  --mini-composer: #202228;
+}
+
+.settings-mini.tone-light {
+  --mini-bg: #f4f3ef;
+  --mini-panel: #faf9f6;
+  --mini-border: rgba(28, 27, 24, 0.1);
+  --mini-block: rgba(28, 27, 24, 0.13);
+  --mini-soft: rgba(28, 27, 24, 0.06);
+  --mini-composer: #ffffff;
+}
+
+.settings-lp-bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+:root[data-theme="dark"] .settings-lp-bubble {
+  background: var(--surface-2);
+}
+
+.settings-lp-chrome {
+  background: var(--surface);
+}
+
+.settings-lp-orb,
+.settings-lp-send {
+  box-shadow: none;
+}
+
+/* -------------------------------- terminal -------------------------------- */
+
+.term-drawer {
+  --term-bg: var(--panel-solid);
+  --term-bar: var(--panel-2);
+  --term-tab-bg: var(--surface);
+  --term-border: var(--border);
+  --term-border-strong: var(--border-strong);
+  --term-text: var(--text);
+  --term-muted: var(--muted);
+  --term-faint: var(--faint);
+  --term-hover: var(--surface-hover);
+  --term-press: var(--surface-active);
+  --term-shadow: none;
+  color-scheme: dark;
+}
+
+.term-drawer[data-theme="light"] {
+  --term-bg: #fbfaf8;
+  --term-bar: var(--panel-2);
+  --term-tab-bg: var(--surface);
+  --term-border: var(--border);
+  --term-border-strong: var(--border-strong);
+  --term-text: var(--text);
+  --term-muted: var(--muted);
+  --term-faint: var(--faint);
+  --term-hover: var(--surface-hover);
+  --term-press: var(--surface-active);
+  --term-shadow: none;
+  color-scheme: light;
+}
+
+.term-tab.active {
+  background: var(--term-tab-bg);
+}
+
+.term-tab.active::before {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.term-handle:hover .term-handle-grip,
+.term-drawer.is-resizing .term-handle-grip {
+  box-shadow: none;
+}
+
+.term-action:hover {
+  background: var(--term-hover);
+}
+
+/* keep palette / modal layers crisp and opaque */
+.composer-menu,
+.composer-popover,
+.cmdk-panel,
+.settings-dialog,
+.modal {
+  isolation: isolate;
+}
+
+/* tiny scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 26%, transparent);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* =========================================================================
+   CMB Red & White refinements — flat surfaces, no decorative gradients
+   ========================================================================= */
+
+/* (rail width follows --mygo-titlebar-inset-left above) */
+
+.mote-orb {
+  color: #ffffff;
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.mote-orb.glow {
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+.settings-nav::before,
+.about-hero-glow,
+.onboarding-glow {
+  display: none;
+}
+
+.about-hero,
+.about-hero.unavailable {
+  background: var(--surface);
+}
+
+.about-orb,
+.settings-brand-orb,
+.settings-lp-orb,
+.settings-lp-send,
+.settings-mini-orb {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.about-orb::before,
+.settings-brand-orb::after {
+  display: none;
+}
+
+.perm-mode-card.selected,
+.perm-sbox.selected,
+.settings-accent.selected,
+.cmd-item[data-selected="true"],
+.art-card.selected,
+.agents-card.selected,
+.agents-avatar,
+.ctx-stat-accent,
+.ctx-overview {
+  background: var(--accent-soft);
+  background-image: none;
+}
+
+.ctx-overview {
+  background: var(--surface);
+}
+
+.ctx-overview::before {
+  display: none;
+}
+
+.ctx-progress-bar,
+.ctx-progress-bar.is-complete {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.ctx-progress-bar.is-complete {
+  background: var(--green);
+}
+
+.settings-mini-bubble,
+.settings-lp-bubble {
+  background: var(--surface);
+}
+
+.settings-live-preview {
+  background: var(--bg-2);
+}
+
+/* Any remaining decorative gradients are flattened in dark mode. */
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .rail,
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .rp,
+:root[data-theme="dark"] .cmd-backdrop,
+:root[data-theme="dark"] .cmdk-backdrop,
+:root[data-theme="dark"] .about-hero,
+:root[data-theme="dark"] .settings-live-preview {
+  background-image: none;
+}
+
+:root[data-theme="dark"] .settings-accent-dot {
+  background: var(--sw);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .settings-mini-send,
+:root[data-theme="dark"] .settings-mini-orb,
+:root[data-theme="dark"] .settings-lp-orb,
+:root[data-theme="dark"] .settings-lp-send,
+:root[data-theme="dark"] .settings-brand-orb,
+:root[data-theme="dark"] .about-orb {
+  background-image: none;
+}
+
+.providers-dialog {
+  background: var(--panel-solid);
+}
+
+.composer-tool-label,
+.settings-brand-name,
+.topbar-branch,
+.ws-name,
+.session-title,
+.tab-title,
+.assistant-name,
+.draft-title {
+  font-family: var(--font-sans);
+}

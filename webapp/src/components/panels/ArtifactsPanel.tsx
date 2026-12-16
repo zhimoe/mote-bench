@@ -1,0 +1,464 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import type { JSX } from "react";
+import {
+  Download,
+  Eye,
+  File,
+  FileArchive,
+  FileImage,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Package,
+  PackageOpen,
+  RefreshCw,
+  Upload,
+  X,
+} from "lucide-react";
+import { call } from "../../bridge";
+import type { Artifact, ArtifactPreview, Session } from "../../types";
+import {
+  Button,
+  EmptyState,
+  Hint,
+  IconButton,
+  Markdown,
+  Spinner,
+  toast,
+  toastError,
+} from "../ui";
+import { cx, formatBytes, relativeTime } from "../../lib/format";
+import {
+  CopyButton,
+  PanelLoading,
+  PanelToolbar,
+  PaneError,
+  errText,
+} from "./shared";
+
+export interface ArtifactsPanelProps {
+  dir: string;
+  session: Session | null;
+  onChanged?: () => void;
+  onCountChange?: (count: number) => void;
+}
+
+function ArtifactGlyph({ name, size = 17 }: { name: string; size?: number }) {
+  const ext = (name.includes(".") ? name.split(".").pop() || "" : "").toLowerCase();
+  let Icon = File;
+  let cls = "kind-file";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"].includes(ext)) {
+    Icon = FileImage;
+    cls = "kind-image";
+  } else if (["zip", "tar", "gz", "tgz", "bz2", "xz", "rar", "7z"].includes(ext)) {
+    Icon = FileArchive;
+    cls = "kind-archive";
+  } else if (["csv", "tsv", "xlsx", "xls"].includes(ext)) {
+    Icon = FileSpreadsheet;
+    cls = "kind-csv";
+  } else if (["json", "jsonl", "ndjson"].includes(ext)) {
+    Icon = FileJson;
+    cls = "kind-json";
+  } else if (["md", "txt", "log", "pdf", "xml", "yaml", "yml"].includes(ext)) {
+    Icon = FileText;
+    cls = "kind-text";
+  }
+  return (
+    <span className={cx("art-ico-tile", cls)}>
+      <Icon size={size} />
+    </span>
+  );
+}
+
+function isMarkdownName(name: string): boolean {
+  return /\.(md|markdown|mdx)$/i.test(name);
+}
+
+function kindLabel(kind: string): string {
+  const k = (kind || "").toLowerCase();
+  if (k === "input") return "输入";
+  if (k === "output") return "输出";
+  return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "文件";
+}
+
+export function ArtifactsPanel({
+  dir,
+  session,
+  onChanged,
+  onCountChange,
+}: ArtifactsPanelProps): JSX.Element {
+  const sessionId = session?.id || "";
+
+  const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    id: string;
+    loading: boolean;
+    error: string | null;
+    data: ArtifactPreview | null;
+  } | null>(null);
+
+  const reqSeq = useRef(0);
+  const prevSeq = useRef(0);
+  const selectedIdRef = useRef<string | null>(null);
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
+
+  const select = (id: string | null) => {
+    selectedIdRef.current = id;
+    setSelectedId(id);
+  };
+
+  const load = useCallback(
+    async (mode: "initial" | "refresh" | "silent" = "refresh") => {
+      if (!dir || !sessionId) return;
+      const seq = ++reqSeq.current;
+      if (mode === "initial") setLoading(true);
+      else if (mode === "refresh") setRefreshing(true);
+      try {
+        const items = await call("Artifacts", dir, sessionId);
+        if (seq !== reqSeq.current) return;
+        const list = Array.isArray(items) ? items : [];
+        setArtifacts(list);
+        onCountChangeRef.current?.(list.length);
+        setError(null);
+        const cur = selectedIdRef.current;
+        if (!cur || !list.some((a) => a.id === cur)) {
+          if (cur) {
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            setPreview(null);
+            prevSeq.current += 1;
+          }
+        }
+      } catch (e) {
+        if (seq !== reqSeq.current) return;
+        const msg = errText(e, "无法加载产物");
+        setError(msg);
+        if (mode !== "silent") toastError(e, msg);
+      } finally {
+        if (seq === reqSeq.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [dir, sessionId],
+  );
+
+  useEffect(() => {
+    if (!sessionId) {
+      setLoading(false);
+      setArtifacts(null);
+      return;
+    }
+    reqSeq.current += 1;
+    prevSeq.current += 1;
+    selectedIdRef.current = null;
+    setSelectedId(null);
+    setPreview(null);
+    setArtifacts(null);
+    setError(null);
+    setLoading(true);
+    void load("initial");
+    return () => {
+      reqSeq.current += 1;
+      prevSeq.current += 1;
+    };
+  }, [dir, sessionId, load]);
+
+  const selectArtifact = async (a: Artifact) => {
+    if (!session || !sessionId) return;
+    if (selectedIdRef.current === a.id && preview && !preview.error) return;
+    select(a.id);
+    const seq = ++prevSeq.current;
+    setPreview({ id: a.id, loading: true, error: null, data: null });
+    try {
+      const data = await call("ArtifactPreview", dir, sessionId, a.id);
+      if (seq !== prevSeq.current) return;
+      setPreview({ id: a.id, loading: false, error: null, data });
+    } catch (e) {
+      if (seq !== prevSeq.current) return;
+      setPreview({ id: a.id, loading: false, error: errText(e, "无法预览产物"), data: null });
+    }
+  };
+
+  const retryPreview = (a: Artifact) => {
+    setPreview(null);
+    void selectArtifact(a);
+  };
+
+  const closePreview = () => {
+    prevSeq.current += 1;
+    select(null);
+    setPreview(null);
+  };
+
+  const doUpload = async () => {
+    if (!session || uploading) return;
+    setUploading(true);
+    try {
+      const res = await call("PickUpload", dir, session.id);
+      if (!res || !res.id) return;
+      toast(`已上传 ${res.name}`, "success");
+      onChanged?.();
+      await load("silent");
+    } catch (e) {
+      toastError(e, "上传失败");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const saveArtifact = async (a: Artifact) => {
+    if (!session || savingId) return;
+    setSavingId(a.id);
+    try {
+      const path = await call("SaveArtifact", dir, session.id, a.id, a.name);
+      if (path) toast(`已保存到 ${path}`, "success");
+      else toast("已取消保存", "info");
+    } catch (e) {
+      toastError(e, "无法保存产物");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  /* ----------------------------------------------------------------- render */
+
+  if (!session) {
+    return (
+      <div className="art-root">
+        <PanelToolbar icon={<Package size={14} />} title="产物" />
+        <div className="rp-empty-wrap">
+          <EmptyState
+            icon={<Package />}
+            title="暂无活动会话"
+            description="在当前工作区发送消息即可开始任务。你上传的文件与智能体发布的产物会收集在这里。"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const selectedArtifact = selectedId ? artifacts?.find((a) => a.id === selectedId) || null : null;
+  const previewData = preview && preview.id === selectedId ? preview : null;
+  const previewName = selectedArtifact?.name || previewData?.data?.name || "";
+
+  return (
+    <div className="art-root">
+      <PanelToolbar
+        icon={<Package size={14} />}
+        title="产物"
+        sub={artifacts && artifacts.length > 0 ? `${artifacts.length}` : undefined}
+      >
+        <Button
+          size="sm"
+          variant="soft"
+          disabled={uploading}
+          title="上传文件到当前会话"
+          onClick={() => void doUpload()}
+        >
+          {uploading ? <Spinner /> : <Upload size={13} />}
+          上传
+        </Button>
+        <IconButton
+          size="sm"
+          label="刷新产物"
+          disabled={refreshing || loading}
+          onClick={() => void load("refresh")}
+        >
+          <RefreshCw size={14} className={refreshing ? "ctx-spin" : undefined} />
+        </IconButton>
+      </PanelToolbar>
+
+      {loading && !artifacts ? (
+        <PanelLoading label="正在加载产物…" />
+      ) : error && !artifacts ? (
+        <PaneError message={error} onRetry={() => void load("refresh")} />
+      ) : !artifacts || artifacts.length === 0 ? (
+        <div className="rp-empty-wrap art-empty-wrap">
+          <EmptyState
+            icon={<PackageOpen />}
+            title="暂无产物"
+            description="上传到会话的文件与智能体发布的产物会显示在这里。可以让智能体使用 publish_artifact 发布结果。"
+            action={
+              <Button size="sm" variant="soft" disabled={uploading} onClick={() => void doUpload()}>
+                {uploading ? <Spinner /> : <Upload size={13} />}
+                上传文件
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <div className="art-body">
+          {error && (
+            <div className="art-inline-error">
+              <Hint tone="danger">{error}</Hint>
+            </div>
+          )}
+          <div className={cx("art-list", selectedArtifact && "has-preview")}>
+            {artifacts.map((a) => {
+              const isSel = a.id === selectedId;
+              const isOutput = (a.kind || "").toLowerCase() === "output";
+              return (
+                <div
+                  key={a.id}
+                  role="button"
+                  tabIndex={0}
+                  className={cx("art-card", isSel && "selected")}
+                  onClick={() => void selectArtifact(a)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void selectArtifact(a);
+                    }
+                  }}
+                >
+                  <ArtifactGlyph name={a.name} />
+                  <div className="art-card-main">
+                    <span className="art-card-name truncate" title={a.name}>
+                      {a.name}
+                    </span>
+                    <div className="art-card-meta">
+                      <span
+                        className={cx(
+                          "badge art-kind-badge",
+                          isOutput ? "badge-green" : "badge-blue",
+                        )}
+                      >
+                        {kindLabel(a.kind)}
+                      </span>
+                      <span className="art-meta-dim">{formatBytes(a.size)}</span>
+                      <span className="art-meta-dot">·</span>
+                      <span className="art-meta-dim">{relativeTime(a.created_at) || "刚刚"}</span>
+                    </div>
+                  </div>
+                  <div className="art-card-actions" onClick={(e) => e.stopPropagation()}>
+                    <IconButton
+                      size="sm"
+                      label="预览产物"
+                      active={isSel}
+                      onClick={() => void selectArtifact(a)}
+                    >
+                      <Eye size={14} />
+                    </IconButton>
+                    <IconButton
+                      size="sm"
+                      label="保存产物"
+                      disabled={savingId === a.id}
+                      onClick={() => void saveArtifact(a)}
+                    >
+                      {savingId === a.id ? <Spinner /> : <Download size={14} />}
+                    </IconButton>
+                    <CopyButton text={a.path} label="复制产物路径" toastLabel="产物路径" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {selectedArtifact ? (
+            <div className="art-preview-pane">
+              <div className="art-preview-card">
+                <div className="art-preview-head">
+                  <div className="art-preview-title">
+                    <ArtifactGlyph name={selectedArtifact.name} size={14} />
+                    <span className="truncate" title={selectedArtifact.name}>
+                      {selectedArtifact.name}
+                    </span>
+                  </div>
+                  <div className="art-preview-actions">
+                    <IconButton
+                      size="sm"
+                      label="保存产物"
+                      disabled={savingId === selectedArtifact.id}
+                      onClick={() => void saveArtifact(selectedArtifact)}
+                    >
+                      {savingId === selectedArtifact.id ? <Spinner /> : <Download size={14} />}
+                    </IconButton>
+                    <CopyButton
+                      text={selectedArtifact.path}
+                      label="复制产物路径"
+                      toastLabel="产物路径"
+                    />
+                    <IconButton size="sm" label="关闭预览" onClick={closePreview}>
+                      <X size={14} />
+                    </IconButton>
+                  </div>
+                </div>
+
+                <div className="art-preview-body">
+                  {!previewData || previewData.loading ? (
+                    <div className="art-preview-state">
+                      <Spinner />
+                      <span>正在加载预览…</span>
+                    </div>
+                  ) : previewData.error ? (
+                    <div className="art-preview-state is-error">
+                      <Hint tone="danger">{previewData.error}</Hint>
+                      <Button size="sm" variant="ghost" onClick={() => retryPreview(selectedArtifact)}>
+                        <RefreshCw size={13} />
+                        重试
+                      </Button>
+                    </div>
+                  ) : previewData.data?.binary ? (
+                    <EmptyState
+                      icon={<File size={20} />}
+                      title="二进制文件 — 无法预览"
+                      description="保存产物后可使用系统应用打开。"
+                      action={
+                        <Button size="sm" variant="soft" onClick={() => void saveArtifact(selectedArtifact)}>
+                          <Download size={13} />
+                          保存产物
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <>
+                      {previewData.data?.truncated && (
+                        <div className="art-preview-warn">
+                          <Hint tone="warn">预览已截断 — 保存产物以查看完整内容。</Hint>
+                        </div>
+                      )}
+                      {isMarkdownName(previewName) ? (
+                        <Markdown text={previewData.data?.text || ""} className="art-md" />
+                      ) : (
+                        <pre className="art-pre mono selectable">{previewData.data?.text || ""}</pre>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {previewData?.data && !previewData.loading && !previewData.error && (
+                  <div className="art-preview-foot">
+                    <span>{formatBytes(previewData.data.size || selectedArtifact.size)}</span>
+                    {selectedArtifact.sha256 && (
+                      <span className="mono" title={selectedArtifact.sha256}>
+                        sha256 {selectedArtifact.sha256.slice(0, 10)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="art-select-hint">
+              <Eye size={13} />
+              <span>选择一个产物以预览其内容</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ArtifactsPanel;

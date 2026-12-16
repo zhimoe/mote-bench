@@ -1,0 +1,858 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUp,
+  AtSign,
+  Brain,
+  Check,
+  ChevronDown,
+  ClipboardList,
+  Cpu,
+  FileCode2,
+  Gauge,
+  ImagePlus,
+  Paperclip,
+  ShieldCheck,
+  ShieldQuestion,
+  Slash,
+  Square,
+  Terminal,
+  X,
+  Zap,
+} from "lucide-react";
+import { call } from "../bridge";
+import { cx } from "../lib/format";
+import type {
+  CustomCommandView,
+  ImageAttachment,
+  ModelInfo,
+  ModelsReport,
+  PromptRequest,
+  ProvidersState,
+} from "../types";
+import { toastError } from "./ui";
+
+export interface ComposerProps {
+  dir: string;
+  sessionId: string; // "" for a draft / new task
+  busy: boolean;
+  stopping?: boolean;
+  catalog: ModelsReport | null;
+  providers: ProvidersState | null;
+  currentModel: { provider: string; model: string } | null;
+  effort: string;
+  mode: string;
+  commands?: CustomCommandView[];
+  hero?: boolean;
+  autoFocus?: boolean;
+  placeholder?: string;
+  prefill?: string;
+  prefillNonce?: number;
+  onSend: (req: PromptRequest) => Promise<boolean> | boolean | void;
+  onStop: () => void;
+  onSelectModel: (provider: string, model: string) => void;
+  onSelectEffort: (level: string) => void;
+  onSelectMode: (mode: string) => void;
+  onSlashAction?: (action: string) => void;
+  onOpenProviders?: () => void;
+}
+
+export const MODES: Array<{ value: string; label: string; desc: string; icon: React.ReactNode }> = [
+  { value: "ask", label: "询问", desc: "写入与命令执行前需要批准", icon: <ShieldQuestion size={14} /> },
+  { value: "auto", label: "自动", desc: "自动批准读取与工作区编辑；命令仍需批准", icon: <ShieldCheck size={14} /> },
+  { value: "plan", label: "规划", desc: "只读的规划与审查模式", icon: <ClipboardList size={14} /> },
+  { value: "yolo", label: "全部放行", desc: "除拒绝规则与受保护路径外全部自动批准", icon: <Zap size={14} /> },
+];
+
+function effortLabel(level: string): string {
+  switch (level) {
+    case "off":
+      return "关闭";
+    case "low":
+      return "低";
+    case "medium":
+      return "中";
+    case "high":
+      return "高";
+    case "xhigh":
+      return "极高";
+    case "max":
+      return "最高";
+    case "default":
+      return "默认";
+    default:
+      return level;
+  }
+}
+
+function modeLabel(mode: string): string {
+  return MODES.find((m) => m.value === (mode || "auto"))?.label || "自动";
+}
+
+function heuristicLevels(kind: string, model: string): string[] {
+  const m = model.toLowerCase();
+  if (kind === "deepseek") {
+    if (m.includes("v4-pro")) return ["off", "high", "max"];
+    if (m.includes("flash")) return ["off", "low", "high", "max"];
+    return [];
+  }
+  if (kind === "openai") {
+    if (/^(o1|o3|o4|gpt-5|gpt-6)/.test(m)) return ["low", "medium", "high"];
+    return [];
+  }
+  return [];
+}
+
+interface ProviderModels {
+  id: string;
+  displayName: string;
+  kind: string;
+  configured: boolean;
+  keyless?: boolean;
+  models: ModelInfo[];
+}
+
+function stripFrontmatter(content: string): string {
+  const text = content.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  if (!text.startsWith("---\n")) return text.trim();
+  const idx = text.indexOf("\n---", 4);
+  if (idx < 0) return text.trim();
+  return text.slice(idx + 4).trim();
+}
+
+const BUILTIN_SLASH: Array<{ id: string; label: string; desc: string; icon: React.ReactNode }> = [
+  { id: "plan", label: "规划模式", desc: "切换到只读规划", icon: <ClipboardList size={14} /> },
+  { id: "auto", label: "自动模式", desc: "自动批准读取与工作区写入", icon: <ShieldCheck size={14} /> },
+  { id: "ask", label: "询问模式", desc: "写入与命令执行前需要批准", icon: <ShieldQuestion size={14} /> },
+  { id: "yolo", label: "全部放行模式", desc: "除拒绝规则外自动批准工具", icon: <Zap size={14} /> },
+  { id: "compact", label: "压缩上下文", desc: "总结当前对话", icon: <Brain size={14} /> },
+  { id: "export", label: "导出会话", desc: "将当前对话保存为 Markdown", icon: <FileCode2 size={14} /> },
+  { id: "fork", label: "分叉会话", desc: "在会话的新副本中继续", icon: <Terminal size={14} /> },
+  { id: "clear", label: "清空输入", desc: "清空输入框", icon: <X size={14} /> },
+];
+
+export function Composer(props: ComposerProps) {
+  const {
+    dir,
+    sessionId,
+    busy,
+    stopping,
+    catalog,
+    providers,
+    currentModel,
+    effort,
+    mode,
+    commands,
+    hero,
+    autoFocus,
+    placeholder,
+    prefill,
+    prefillNonce,
+    onSend,
+    onStop,
+    onSelectModel,
+    onSelectEffort,
+    onSelectMode,
+    onSlashAction,
+    onOpenProviders,
+  } = props;
+
+  const draftKey = `mote.draft.${dir}::${sessionId || "new"}`;
+  const [text, setText] = useState(() => {
+    try {
+      return localStorage.getItem(draftKey) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [queueMode, setQueueMode] = useState<"queue" | "steer">("queue");
+  const [sending, setSending] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"model" | "mode" | "effort" | null>(null);
+  const [menuQuery, setMenuQuery] = useState("");
+  const [mention, setMention] = useState<{ kind: "slash" | "file"; query: string; start: number; index: number } | null>(null);
+  const [fileMatches, setFileMatches] = useState<string[]>([]);
+  const [fileLoading, setFileLoading] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const filesCache = useRef<{ dir: string; files: string[]; at: number } | null>(null);
+  const composingRef = useRef(false);
+  const prevKey = useRef(draftKey);
+
+  // Reload draft when switching session/workspace.
+  useEffect(() => {
+    if (prevKey.current === draftKey) return;
+    prevKey.current = draftKey;
+    try {
+      setText(localStorage.getItem(draftKey) || "");
+    } catch {
+      setText("");
+    }
+    setImages([]);
+    setMention(null);
+    setOpenMenu(null);
+  }, [draftKey]);
+
+  useEffect(() => {
+    try {
+      if (text) localStorage.setItem(draftKey, text);
+      else localStorage.removeItem(draftKey);
+    } catch {
+      /* ignore */
+    }
+  }, [text, draftKey]);
+
+  useEffect(() => {
+    if (prefill !== undefined && prefillNonce !== undefined) {
+      setText(prefill);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillNonce]);
+
+  // Auto-grow textarea.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const max = hero ? 260 : 220;
+    el.style.height = Math.min(el.scrollHeight, max) + "px";
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [text, hero]);
+
+  useEffect(() => {
+    if (autoFocus) requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [autoFocus]);
+
+  // Global image drop dispatch from App.
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const items = (ev as CustomEvent<ImageAttachment[]>).detail;
+      if (!Array.isArray(items) || !items.length) return;
+      setImages((prev) => [...prev, ...items].slice(0, 4));
+    };
+    window.addEventListener("mote:add-images", handler);
+    return () => window.removeEventListener("mote:add-images", handler);
+  }, []);
+
+  // Close dropdown menus on outside click.
+  useEffect(() => {
+    if (!openMenu && !mention) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+        setMention(null);
+      }
+    };
+    document.addEventListener("mousedown", onDown, true);
+    return () => document.removeEventListener("mousedown", onDown, true);
+  }, [openMenu, mention]);
+
+  const modelProviders = useMemo<ProviderModels[]>(() => {
+    if (catalog?.providers?.length) {
+      return catalog.providers.map((p) => ({
+        id: p.id,
+        displayName: p.display_name || p.id,
+        kind: p.kind,
+        configured: p.configured,
+        keyless: p.keyless,
+        models: p.models || [],
+      }));
+    }
+    if (providers?.providers?.length) {
+      return providers.providers.map((p) => ({
+        id: p.id,
+        displayName: p.displayName || p.id,
+        kind: p.kind,
+        configured: p.configured,
+        keyless: p.keyless,
+        models: (p.models || []).map((mid) => ({
+          id: mid,
+          thinking_levels: heuristicLevels(p.kind, mid),
+          context_window: p.contextWindow,
+        })),
+      }));
+    }
+    return [];
+  }, [catalog, providers]);
+
+  const selectedProvider = modelProviders.find((p) => p.id === currentModel?.provider);
+  const selectedModelInfo = selectedProvider?.models.find((m) => m.id === currentModel?.model);
+  const effortLevels = useMemo(() => {
+    if (!currentModel) return [];
+    if (selectedModelInfo?.thinking_levels?.length) return selectedModelInfo.thinking_levels;
+    if (selectedProvider) return heuristicLevels(selectedProvider.kind, currentModel.model);
+    return [];
+  }, [currentModel, selectedModelInfo, selectedProvider]);
+
+  const flatModels = useMemo(() => {
+    const q = menuQuery.trim().toLowerCase();
+    const out: Array<{ provider: ProviderModels; model: ModelInfo }> = [];
+    for (const p of modelProviders) {
+      for (const m of p.models) {
+        if (!q || m.id.toLowerCase().includes(q) || p.displayName.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) {
+          out.push({ provider: p, model: m });
+        }
+      }
+    }
+    return out;
+  }, [modelProviders, menuQuery]);
+
+  const slashMatches = useMemo(() => {
+    const query = mention?.kind === "slash" ? mention.query.toLowerCase() : "";
+    const builtins = BUILTIN_SLASH.filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query)).map((c) => ({
+      id: c.id,
+      label: c.label,
+      desc: c.desc,
+      icon: c.icon,
+      builtin: true,
+    }));
+    const customs = (commands || [])
+      .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
+      .slice(0, 6)
+      .map((c) => ({
+        id: c.name,
+        label: `/${c.name}`,
+        desc: c.description || "自定义命令",
+        icon: <Slash size={14} />,
+        builtin: false,
+        command: c,
+      }));
+    return [...customs, ...builtins].slice(0, 9);
+  }, [mention, commands]);
+
+  const loadFiles = useCallback(async () => {
+    if (filesCache.current && filesCache.current.dir === dir && Date.now() - filesCache.current.at < 60_000) {
+      return filesCache.current.files;
+    }
+    try {
+      const files = await call("ListFiles", dir);
+      filesCache.current = { dir, files, at: Date.now() };
+      return files;
+    } catch {
+      return [];
+    }
+  }, [dir]);
+
+  useEffect(() => {
+    if (mention?.kind !== "file") {
+      setFileMatches([]);
+      return;
+    }
+    let cancelled = false;
+    setFileLoading(true);
+    const timer = window.setTimeout(async () => {
+      const files = await loadFiles();
+      if (cancelled) return;
+      const q = mention.query.toLowerCase();
+      const scored = files
+        .map((f) => {
+          const lower = f.toLowerCase();
+          const base = lower.split("/").pop() || lower;
+          let score = 0;
+          if (!q) score = 1;
+          else if (base.startsWith(q)) score = 4;
+          else if (base.includes(q)) score = 3;
+          else if (lower.includes(q)) score = 2;
+          return { f, score };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.f.length - b.f.length)
+        .slice(0, 10)
+        .map((x) => x.f);
+      setFileMatches(scored);
+      setFileLoading(false);
+      setMention((m) => (m && m.kind === "file" ? { ...m, index: Math.min(m.index, Math.max(0, scored.length - 1)) } : m));
+    }, 90);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mention?.kind, mention?.query, dir, loadFiles]);
+
+  const updateMention = (value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const slash = before.match(/^\/([a-zA-Z0-9_-]*)$/);
+    if (slash) {
+      setMention((m) => ({ kind: "slash", query: slash[1], start: 0, index: m?.kind === "slash" && m.query === slash[1] ? Math.min(m.index, 8) : 0 }));
+      return;
+    }
+    const file = before.match(/(?:^|\s)@([\w./-]*)$/);
+    if (file) {
+      const token = file[0];
+      const start = caret - (token.length - (token.startsWith("@") ? 0 : 1));
+      setMention((m) => ({ kind: "file", query: file[1], start, index: m?.kind === "file" && m.query === file[1] ? m.index : 0 }));
+      return;
+    }
+    setMention(null);
+  };
+
+  const applyMention = (index: number) => {
+    if (!mention) return;
+    const el = textareaRef.current;
+    const caret = el?.selectionStart ?? text.length;
+    if (mention.kind === "file") {
+      const path = fileMatches[index];
+      if (!path) return;
+      const next = text.slice(0, mention.start) + "@" + path + " " + text.slice(caret);
+      setText(next);
+      setMention(null);
+      requestAnimationFrame(() => {
+        const pos = mention.start + path.length + 2;
+        el?.focus();
+        el?.setSelectionRange(pos, pos);
+      });
+      return;
+    }
+    const item = slashMatches[index];
+    if (!item) return;
+    setMention(null);
+    if (item.builtin) {
+      if (["ask", "auto", "plan", "yolo"].includes(item.id)) {
+        onSelectMode(item.id);
+        setText("");
+      } else if (item.id === "clear") {
+        setText("");
+      } else {
+        setText("");
+        onSlashAction?.(item.id);
+      }
+    } else if ("command" in item && item.command) {
+      const body = stripFrontmatter(item.command.content);
+      setText(body + (body.endsWith(" ") ? "" : " "));
+      requestAnimationFrame(() => {
+        el?.focus();
+        const len = body.length + 1;
+        el?.setSelectionRange(len, len);
+      });
+    }
+  };
+
+  const addFilesFromInput = async (fileList: FileList | null) => {
+    if (!fileList) return;
+    const accepted: ImageAttachment[] = [];
+    for (const file of Array.from(fileList)) {
+      if (!file.type.startsWith("image/") || images.length + accepted.length >= 4) continue;
+      if (file.size > 8 << 20) {
+        toastError(`${file.name} 超过 8 MiB`);
+        continue;
+      }
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      accepted.push({ name: file.name, mime_type: file.type, data });
+    }
+    if (accepted.length) setImages((prev) => [...prev, ...accepted].slice(0, 4));
+  };
+
+  const pickImages = async () => {
+    if (images.length >= 4) return;
+    try {
+      const picked = await call("PickImages", dir);
+      if (!picked?.length) return;
+      setImages((prev) => [...prev, ...picked].slice(0, 4));
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
+  const submit = async () => {
+    if (sending) return;
+    const trimmed = text.trim();
+    if (!trimmed && images.length === 0) return;
+    if (busy && queueMode === "steer" && !trimmed) return;
+    if (!trimmed && images.length > 0 && busy && queueMode === "steer") {
+      toastError("插话仅支持文本");
+      return;
+    }
+    const payload: PromptRequest = {
+      text: trimmed,
+      images: images.length ? images : undefined,
+      queueMode: busy ? (queueMode === "steer" ? "steer" : "enqueue") : undefined,
+    };
+    setSending(true);
+    try {
+      const result = await onSend(payload);
+      if (result === false) return;
+      setText("");
+      setImages([]);
+      setMention(null);
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      setSending(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
+    const menuOpen = mention && (mention.kind === "slash" ? slashMatches.length > 0 : fileMatches.length > 0);
+    if (menuOpen) {
+      const count = mention.kind === "slash" ? slashMatches.length : fileMatches.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMention({ ...mention, index: (mention.index + 1) % count });
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMention({ ...mention, index: (mention.index - 1 + count) % count });
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applyMention(mention.index);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMention(null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  const onInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    setText(value);
+    updateMention(value, e.target.selectionStart ?? value.length);
+  };
+
+  const menuOpenCount = mention?.kind === "file" ? fileMatches.length : slashMatches.length;
+
+  return (
+    <div ref={rootRef} className={cx("composer", hero && "composer-hero", busy && "is-busy")}>
+      {images.length > 0 && (
+        <div className="composer-attachments">
+          {images.map((img, i) => (
+            <div key={i} className="composer-attachment" title={img.name || "图片"}>
+              <img src={`data:${img.mime_type};base64,${img.data}`} alt={img.name || "附件"} />
+              <button
+                type="button"
+                aria-label="移除图片"
+                className="composer-attachment-remove"
+                onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+          <span className="composer-attachments-count">{images.length}/4</span>
+        </div>
+      )}
+
+      <textarea
+        ref={textareaRef}
+        className="composer-input"
+        value={text}
+        rows={1}
+        spellCheck={false}
+        placeholder={placeholder || (busy ? (queueMode === "steer" ? "引导当前回合…" : "为当前会话排队一条后续消息…") : "描述你想构建、修复或调查的内容…")}
+        onChange={onInput}
+        onKeyDown={onKeyDown}
+        onCompositionStart={() => (composingRef.current = true)}
+        onCompositionEnd={(e) => {
+          composingRef.current = false;
+          updateMention(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+        }}
+        onPaste={(e) => {
+          const files = e.clipboardData?.files;
+          if (files && files.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
+            e.preventDefault();
+            void addFilesFromInput(files);
+          }
+        }}
+        onClick={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
+      />
+
+      {mention && menuOpenCount > 0 && (
+        <div className="composer-popover composer-mention">
+          <div className="composer-mention-head">
+            {mention.kind === "slash" ? <Slash size={12} /> : <AtSign size={12} />}
+            <span>{mention.kind === "slash" ? "命令" : "文件"}</span>
+            {mention.kind === "file" && fileLoading && <span className="spinner" style={{ width: 11, height: 11 }} />}
+          </div>
+          <div className="composer-mention-list">
+            {mention.kind === "slash"
+              ? slashMatches.map((item, i) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className={cx("composer-mention-item", i === mention.index && "active")}
+                    onMouseEnter={() => setMention({ ...mention, index: i })}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMention(i);
+                    }}
+                  >
+                    <span className="composer-mention-icon">{item.icon}</span>
+                    <span className="composer-mention-title">{item.label}</span>
+                    <span className="composer-mention-desc">{item.desc}</span>
+                  </button>
+                ))
+              : fileMatches.map((file, i) => {
+                  const base = file.split("/").pop() || file;
+                  const dirPart = file.slice(0, Math.max(0, file.length - base.length));
+                  return (
+                    <button
+                      type="button"
+                      key={file}
+                      className={cx("composer-mention-item", i === mention.index && "active")}
+                      onMouseEnter={() => setMention({ ...mention, index: i })}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyMention(i);
+                      }}
+                    >
+                      <span className="composer-mention-icon">
+                        <FileCode2 size={14} />
+                      </span>
+                      <span className="composer-mention-title">{base}</span>
+                      <span className="composer-mention-desc truncate">{dirPart}</span>
+                    </button>
+                  );
+                })}
+          </div>
+        </div>
+      )}
+
+      <div className="composer-bar">
+        <div className="composer-tools">
+          <button
+            type="button"
+            className="composer-tool icon-only"
+            title="附加图片（最多 4 张）"
+            aria-label="附加图片"
+            onClick={() => void pickImages()}
+            disabled={images.length >= 4}
+          >
+            <Paperclip size={15} />
+          </button>
+
+          <div className="composer-tool-wrap">
+            <button
+              type="button"
+              className={cx("composer-tool", openMenu === "model" && "open")}
+              title="选择模型"
+              onClick={() => {
+                setMenuQuery("");
+                setOpenMenu(openMenu === "model" ? null : "model");
+              }}
+            >
+              <Cpu size={14} />
+              <span className="composer-tool-label">
+                {currentModel ? currentModel.model : "选择模型"}
+              </span>
+              {currentModel && <span className="composer-tool-provider">{currentModel.provider}</span>}
+              <ChevronDown size={12} />
+            </button>
+            {openMenu === "model" && (
+              <div className="composer-popover composer-menu composer-menu-model">
+                <input
+                  className="composer-menu-search"
+                  autoFocus
+                  placeholder="搜索模型…"
+                  value={menuQuery}
+                  onChange={(e) => setMenuQuery(e.target.value)}
+                />
+                <div className="composer-menu-scroll">
+                  {flatModels.length === 0 && (
+                    <div className="composer-menu-empty">
+                      暂无可用的模型。
+                      {onOpenProviders && (
+                        <button
+                          type="button"
+                          className="composer-link"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onOpenProviders();
+                          }}
+                        >
+                          配置提供商
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {flatModels.map(({ provider, model }) => {
+                    const active = currentModel?.provider === provider.id && currentModel?.model === model.id;
+                    return (
+                      <button
+                        type="button"
+                        key={`${provider.id}/${model.id}`}
+                        className={cx("composer-menu-item", active && "selected")}
+                        onClick={() => {
+                          setOpenMenu(null);
+                          if (!active) onSelectModel(provider.id, model.id);
+                        }}
+                      >
+                        <div className="composer-menu-item-main">
+                          <span className="composer-menu-item-title">{model.id}</span>
+                          <span className="composer-menu-item-sub">
+                            {provider.displayName}
+                            {model.context_window ? ` · ${Math.round(model.context_window / 1000)}k 上下文` : ""}
+                            {!provider.configured ? " · 需要 API 密钥" : ""}
+                          </span>
+                        </div>
+                        {active && <Check size={14} className="composer-check" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {effortLevels.length > 0 && (
+            <div className="composer-tool-wrap">
+              <button
+                type="button"
+                className={cx("composer-tool", openMenu === "effort" && "open")}
+                title="推理强度"
+                onClick={() => setOpenMenu(openMenu === "effort" ? null : "effort")}
+              >
+                <Gauge size={14} />
+                <span className="composer-tool-label">{effort ? effortLabel(effort) : "推理强度"}</span>
+                <ChevronDown size={12} />
+              </button>
+              {openMenu === "effort" && (
+                <div className="composer-popover composer-menu">
+                  <button
+                    type="button"
+                    className={cx("composer-menu-item", !effort && "selected")}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onSelectEffort("");
+                    }}
+                  >
+                    <div className="composer-menu-item-main">
+                      <span className="composer-menu-item-title">默认</span>
+                    </div>
+                    {!effort && <Check size={14} className="composer-check" />}
+                  </button>
+                  {effortLevels.map((level) => (
+                    <button
+                      type="button"
+                      key={level}
+                      className={cx("composer-menu-item", effort === level && "selected")}
+                      onClick={() => {
+                        setOpenMenu(null);
+                        if (effort !== level) onSelectEffort(level);
+                      }}
+                    >
+                      <div className="composer-menu-item-main">
+                        <span className="composer-menu-item-title">{effortLabel(level)}</span>
+                      </div>
+                      {effort === level && <Check size={14} className="composer-check" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="composer-tool-wrap">
+            <button
+              type="button"
+              className={cx("composer-tool", openMenu === "mode" && "open", `mode-${mode || "auto"}`)}
+              title="权限模式"
+              onClick={() => setOpenMenu(openMenu === "mode" ? null : "mode")}
+            >
+              {MODES.find((m) => m.value === (mode || "auto"))?.icon || <ShieldCheck size={14} />}
+              <span className="composer-tool-label">{modeLabel(mode)}</span>
+              <ChevronDown size={12} />
+            </button>
+            {openMenu === "mode" && (
+              <div className="composer-popover composer-menu composer-menu-mode">
+                {MODES.map((m) => (
+                  <button
+                    type="button"
+                    key={m.value}
+                    className={cx("composer-menu-item mode-item", (mode || "auto") === m.value && "selected")}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      if ((mode || "ask") !== m.value) onSelectMode(m.value);
+                    }}
+                  >
+                    <span className={`composer-mode-icon mode-${m.value}`}>{m.icon}</span>
+                    <div className="composer-menu-item-main">
+                      <span className="composer-menu-item-title">{m.label}</span>
+                      <span className="composer-menu-item-sub">{m.desc}</span>
+                    </div>
+                    {(mode || "auto") === m.value && <Check size={14} className="composer-check" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="composer-actions">
+          {busy && (
+            <>
+              <div className="composer-queue-toggle" role="tablist" title="当前回合运行期间如何处理这条消息？">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={queueMode === "queue"}
+                  className={cx("composer-queue-opt", queueMode === "queue" && "active")}
+                  onClick={() => setQueueMode("queue")}
+                >
+                  排队
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={queueMode === "steer"}
+                  className={cx("composer-queue-opt", queueMode === "steer" && "active")}
+                  onClick={() => setQueueMode("steer")}
+                >
+                  插话
+                </button>
+              </div>
+              <button
+                type="button"
+                className="composer-stop"
+                title="停止当前回合 (Esc)"
+                aria-label="停止回合"
+                disabled={stopping}
+                onClick={onStop}
+              >
+                {stopping ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <Square size={12} fill="currentColor" />}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="composer-send"
+            title={busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
+            aria-label="发送"
+            disabled={sending || (!text.trim() && images.length === 0) || (busy && queueMode === "steer" && !text.trim())}
+            onClick={() => void submit()}
+          >
+            {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ArrowUp size={17} strokeWidth={2.4} />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export { ImagePlus };

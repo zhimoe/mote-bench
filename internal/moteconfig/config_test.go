@@ -1,0 +1,227 @@
+package moteconfig
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("MOTE_CONFIG_DIR", dir)
+	t.Setenv("MOTE_DATA_DIR", filepath.Join(dir, "data"))
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestProviderLifecycle(t *testing.T) {
+	s := newTestStore(t)
+	makeDefault := true
+	if err := s.SaveProvider(ProviderInput{
+		ID: "deepseek", Kind: "deepseek", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-flash",
+		APIKey: "sk-secret-123", ReasoningEffort: "high", MaxTokens: 16000, ContextWindow: 1000000, MakeDefault: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Key goes to credentials.json, never config.json.
+	cfgRaw, _ := os.ReadFile(ConfigPath())
+	if strings.Contains(string(cfgRaw), "sk-secret-123") {
+		t.Fatal("API key leaked into config.json")
+	}
+	credRaw, err := os.ReadFile(CredentialsPath())
+	if err != nil || !strings.Contains(string(credRaw), "sk-secret-123") {
+		t.Fatalf("credentials missing key: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		info, _ := os.Stat(CredentialsPath())
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("credentials mode = %o", info.Mode().Perm())
+		}
+	}
+	state, err := s.Providers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds *ProviderView
+	for i := range state.Providers {
+		if state.Providers[i].ID == "deepseek" {
+			ds = &state.Providers[i]
+		}
+	}
+	if ds == nil || !ds.HasKey || !ds.Configured || !ds.IsDefault || ds.ReasoningEffort != "high" || ds.MaxTokens != 16000 {
+		t.Fatalf("deepseek view = %+v", ds)
+	}
+	// Updating without a key keeps the stored key.
+	if err := s.SaveProvider(ProviderInput{ID: "deepseek", Kind: "deepseek", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-v4-pro"}); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = s.Providers()
+	for _, p := range state.Providers {
+		if p.ID == "deepseek" && (!p.HasKey || p.Model != "deepseek-v4-pro") {
+			t.Fatalf("deepseek after update = %+v", p)
+		}
+	}
+	// Custom keyless provider.
+	noKey := false
+	if err := s.SaveProvider(ProviderInput{
+		ID: "local-llm", Kind: "openai", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5-coder",
+		RequiresAPIKey: &noKey, MakeDefault: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = s.Providers()
+	if state.Default != "local-llm" {
+		t.Fatalf("default = %q", state.Default)
+	}
+	for _, p := range state.Providers {
+		if p.ID == "local-llm" && (!p.Keyless || !p.Configured || !p.Custom) {
+			t.Fatalf("custom view = %+v", p)
+		}
+	}
+	// Validation.
+	if err := s.SaveProvider(ProviderInput{ID: "Bad ID", Model: "x", BaseURL: "http://x"}); err == nil {
+		t.Fatal("accepted invalid provider ID")
+	}
+	if err := s.SaveProvider(ProviderInput{ID: "badurl", Model: "x", BaseURL: "ftp://x"}); err == nil {
+		t.Fatal("accepted non-http URL")
+	}
+	// Remove.
+	if err := s.SaveProvider(ProviderInput{ID: "local-llm", Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = s.Providers()
+	for _, p := range state.Providers {
+		if p.ID == "local-llm" {
+			t.Fatal("removed provider still listed")
+		}
+	}
+	if _, err := os.Stat(CredentialsPath()); err != nil {
+		t.Fatal(err)
+	}
+	_ = makeDefault
+}
+
+func TestSettingsPreserveSystemPromptAndMCP(t *testing.T) {
+	s := newTestStore(t)
+	// Seed a raw config with system_prompt_file and MCP env/headers the UI doesn't know about.
+	seed := `{"agent":{"system_prompt_file":"~/.config/mote/AGENTS.md","max_turns":10},"mcp_servers":{"custom":{"enabled":true,"transport":"stdio","command":"node","args":["s.js"],"env":{"TOKEN":"abc"},"headers":{"X-Test":"1"}}}}`
+	if err := os.WriteFile(ConfigPath(), []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.ReadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.MaxTurns != 10 || settings.PermissionsMode != "auto" {
+		t.Fatalf("settings = %+v", settings)
+	}
+	settings.PermissionsMode = "auto"
+	settings.MaxTurns = 77
+	settings.Allow = []string{"run_command(git status)"}
+	settings.Deny = []string{"write_file(.env*)"}
+	if err := s.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.ReadSettings()
+	if after.PermissionsMode != "auto" || after.MaxTurns != 77 || len(after.Allow) != 1 {
+		t.Fatalf("saved settings = %+v", after)
+	}
+	spf, err := s.systemPromptFileForTest()
+	if err != nil || spf != "~/.config/mote/AGENTS.md" {
+		t.Fatalf("system_prompt_file lost: %q, %v", spf, err)
+	}
+	// Updating an MCP server preserves env/headers.
+	if err := s.SaveMCPServer(MCPServer{Name: "custom", Enabled: true, Transport: "stdio", Command: "node", Args: []string{"new.js"}, RequireConfirmation: true, TimeoutSec: 12}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(ConfigPath())
+	if !strings.Contains(string(raw), `"TOKEN"`) || !strings.Contains(string(raw), `"X-Test"`) || !strings.Contains(string(raw), "new.js") {
+		t.Fatalf("mcp update lost fields: %s", raw)
+	}
+	servers, err := s.MCPServers()
+	if err != nil || len(servers) != 1 || servers[0].Name != "custom" || !servers[0].RequireConfirmation || servers[0].TimeoutSec != 12 {
+		t.Fatalf("MCPServers = %+v, %v", servers, err)
+	}
+	if err := s.SaveMCPServer(MCPServer{Name: "web", Enabled: true, Transport: "http", URL: "https://mcp.example/sse"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveMCPServer(MCPServer{Name: "bad", Enabled: true, Transport: "http", URL: "not a url"}); err == nil {
+		t.Fatal("accepted invalid MCP URL")
+	}
+	if err := s.SaveMCPServer(MCPServer{Name: "req", Enabled: false, Transport: "http", URL: "https://x.example", Required: true}); err == nil {
+		t.Fatal("accepted disabled required MCP server")
+	}
+	if err := s.DeleteMCPServer("web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveRawConfig("{not json"); err == nil {
+		t.Fatal("accepted invalid raw config")
+	}
+}
+
+func (s *Store) systemPromptFileForTest() (string, error) {
+	raw, err := readObject(s.path)
+	if err != nil {
+		return "", err
+	}
+	agent, _ := raw["agent"].(map[string]any)
+	return stringVal(agent, "system_prompt_file"), nil
+}
+
+func TestTestProvider(t *testing.T) {
+	s := newTestStore(t)
+	var gotAuth, gotModel, gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel, _ = body["model"].(string)
+		if gotAuth != "Bearer sk-ok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer server.Close()
+	res := s.TestProvider(context.Background(), ProviderInput{ID: "custom", Kind: "openai", BaseURL: server.URL + "/v1", Model: "my-model", APIKey: "sk-ok"})
+	if !res.OK || res.Status != 200 {
+		t.Fatalf("TestProvider = %+v", res)
+	}
+	if gotPath != "/v1/chat/completions" || gotModel != "my-model" || gotAuth != "Bearer sk-ok" {
+		t.Fatalf("request = path %q model %q auth %q", gotPath, gotModel, gotAuth)
+	}
+	bad := s.TestProvider(context.Background(), ProviderInput{ID: "custom", Kind: "openai", BaseURL: server.URL + "/v1", Model: "my-model", APIKey: "sk-bad"})
+	if bad.OK || !strings.Contains(bad.Message, "bad key") {
+		t.Fatalf("bad TestProvider = %+v", bad)
+	}
+	missing := s.TestProvider(context.Background(), ProviderInput{ID: "custom", Kind: "openai", BaseURL: server.URL + "/v1", Model: "my-model"})
+	if missing.OK {
+		t.Fatalf("missing key should fail: %+v", missing)
+	}
+	// Anthropic path + headers.
+	var antPath, antKey string
+	anth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		antPath = r.URL.Path
+		antKey = r.Header.Get("x-api-key")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"content":[]}`))
+	}))
+	defer anth.Close()
+	ares := s.TestProvider(context.Background(), ProviderInput{ID: "anthropic", Kind: "anthropic", BaseURL: anth.URL, Model: "claude-sonnet-4-20250514", APIKey: "sk-ant"})
+	if !ares.OK || antPath != "/v1/messages" || antKey != "sk-ant" {
+		t.Fatalf("anthropic TestProvider = %+v path=%q key=%q", ares, antPath, antKey)
+	}
+}

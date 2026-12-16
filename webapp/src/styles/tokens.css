@@ -1,0 +1,274 @@
+/* =========================================================================
+   MoteDesk design system — "CMB Red & White" (light, default) / Nocturne (dark)
+   A clean white/neutral canvas with China Merchants Bank red as the single
+   signature accent. Flat surfaces, hairline borders, no decorative gradients.
+   ========================================================================= */
+
+:root {
+  color-scheme: light;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", "SF Mono", Consolas, DuoCode, "DejaVu Sans Mono", "JetBrains Mono", "Fira Code", "Liberation Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --speed: 140ms;
+
+  --rail-w: 56px;
+  --sidebar-w: 284px;
+  --topbar-h: 48px;
+  --statusbar-h: 26px;
+
+  /* ---- Light: white porcelain, ink typography, CMB red accent ---- */
+  --bg: #f6f5f4;
+  --bg-2: #efeeec;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --panel-2: #faf9f8;
+  --panel-3: #f2f1ef;
+  --surface: #ffffff;
+  --surface-2: #f7f6f5;
+  --surface-3: #efedea;
+  --surface-hover: rgba(24, 22, 20, 0.05);
+  --surface-active: rgba(24, 22, 20, 0.085);
+  --overlay: rgba(22, 20, 18, 0.36);
+  --border: #e8e5e1;
+  --border-strong: #d6d2cc;
+  --border-faint: #efede9;
+  --text: #1a1918;
+  --text-2: #45433f;
+  --muted: #72706b;
+  --faint: #9d9b96;
+  --code-bg: #f7f6f4;
+  --code-border: #e9e6e1;
+
+  /* Accent default: China Merchants Bank red */
+  --accent: #c7000b;
+  --accent-2: #a80009;
+  --accent-ink: #a80009;
+  --accent-soft: rgba(199, 0, 11, 0.07);
+  --accent-softer: rgba(199, 0, 11, 0.04);
+  --accent-line: rgba(199, 0, 11, 0.24);
+  --accent-contrast: #ffffff;
+  --grad-accent: var(--accent);
+  --grad-accent-soft: var(--accent-soft);
+
+  /* Semantic */
+  --green: #18794e;
+  --green-soft: rgba(24, 121, 78, 0.09);
+  --green-line: rgba(24, 121, 78, 0.25);
+  --amber: #a8650a;
+  --amber-soft: rgba(168, 101, 10, 0.1);
+  --amber-line: rgba(168, 101, 10, 0.26);
+  --red: #c7000b;
+  --red-soft: rgba(199, 0, 11, 0.07);
+  --red-line: rgba(199, 0, 11, 0.24);
+  --blue: #2563d9;
+  --blue-soft: rgba(37, 99, 217, 0.09);
+  --pink: #b83b7a;
+  --teal: #0e7f86;
+
+  --shadow-sm: 0 1px 2px rgba(24, 22, 20, 0.06);
+  --shadow-md: 0 12px 32px -14px rgba(24, 22, 20, 0.18), 0 2px 6px rgba(24, 22, 20, 0.05);
+  --shadow-lg: 0 28px 80px -24px rgba(24, 22, 20, 0.24), 0 8px 24px rgba(24, 22, 20, 0.08);
+  --shadow-glow: 0 0 0 1px var(--accent-line), 0 8px 24px -12px rgba(199, 0, 11, 0.3);
+  --inner-hi: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+
+  --diff-add-bg: rgba(24, 121, 78, 0.085);
+  --diff-add-line: rgba(24, 121, 78, 0.25);
+  --diff-del-bg: rgba(199, 0, 11, 0.07);
+  --diff-del-line: rgba(199, 0, 11, 0.22);
+  --diff-add-text: #106b43;
+  --diff-del-text: #a80009;
+
+  --selection: rgba(199, 0, 11, 0.16);
+  --tooltip-bg: #232120;
+  --tooltip-text: #fbfaf9;
+  --tooltip-border: transparent;
+}
+
+/* ---- Dark: quiet graphite, luminous type, CMB red accent ---- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #131314;
+  --bg-2: #171718;
+  --panel: #1b1b1d;
+  --panel-solid: #1e1e20;
+  --panel-2: #232325;
+  --panel-3: #2a2a2d;
+  --surface: #212123;
+  --surface-2: #28282b;
+  --surface-3: #303033;
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.1);
+  --overlay: rgba(4, 4, 5, 0.68);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-faint: rgba(255, 255, 255, 0.05);
+  --text: #f1f1f2;
+  --text-2: #c5c5c9;
+  --muted: #939399;
+  --faint: #66666c;
+  --code-bg: #161618;
+  --code-border: rgba(255, 255, 255, 0.07);
+
+  --accent: #d92d34;
+  --accent-2: #b72027;
+  --accent-ink: #ff8b90;
+  --accent-soft: rgba(217, 45, 52, 0.14);
+  --accent-softer: rgba(217, 45, 52, 0.08);
+  --accent-line: rgba(217, 45, 52, 0.3);
+  --accent-contrast: #ffffff;
+  --grad-accent: var(--accent);
+  --grad-accent-soft: var(--accent-soft);
+
+  --green: #4bcf99;
+  --green-soft: rgba(75, 207, 153, 0.11);
+  --green-line: rgba(75, 207, 153, 0.26);
+  --amber: #e5b05c;
+  --amber-soft: rgba(229, 176, 92, 0.12);
+  --amber-line: rgba(229, 176, 92, 0.26);
+  --red: #f47c82;
+  --red-soft: rgba(244, 124, 130, 0.11);
+  --red-line: rgba(244, 124, 130, 0.26);
+  --blue: #69adf7;
+  --blue-soft: rgba(105, 173, 247, 0.12);
+  --pink: #e88ac8;
+  --teal: #4fc9c4;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 12px 32px -14px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.26);
+  --shadow-lg: 0 28px 80px -24px rgba(0, 0, 0, 0.72), 0 8px 24px rgba(0, 0, 0, 0.34);
+  --shadow-glow: 0 0 0 1px var(--accent-line), 0 8px 26px -12px rgba(217, 45, 52, 0.32);
+  --inner-hi: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  --diff-add-bg: rgba(75, 207, 153, 0.1);
+  --diff-add-line: rgba(75, 207, 153, 0.26);
+  --diff-del-bg: rgba(244, 124, 130, 0.1);
+  --diff-del-line: rgba(244, 124, 130, 0.24);
+  --diff-add-text: #79dfb3;
+  --diff-del-text: #ff9eaa;
+
+  --selection: rgba(217, 45, 52, 0.26);
+  --tooltip-bg: #2b2b2f;
+  --tooltip-text: #f2f2f3;
+  --tooltip-border: rgba(255, 255, 255, 0.09);
+}
+
+/* ---- Accent variants: each stays within one hue family ---- */
+:root[data-theme="dark"][data-accent="red"] {
+  --accent: #d92d34;
+  --accent-2: #b72027;
+  --accent-ink: #ff8b90;
+  --accent-soft: rgba(217, 45, 52, 0.14);
+  --accent-softer: rgba(217, 45, 52, 0.08);
+  --accent-line: rgba(217, 45, 52, 0.3);
+  --accent-contrast: #ffffff;
+}
+
+:root[data-accent="blue"] {
+  --accent: #2563d9;
+  --accent-2: #1d50b8;
+  --accent-ink: #1f53b8;
+  --accent-soft: rgba(37, 99, 217, 0.09);
+  --accent-softer: rgba(37, 99, 217, 0.055);
+  --accent-line: rgba(37, 99, 217, 0.26);
+}
+:root[data-theme="dark"][data-accent="blue"] {
+  --accent: #5a8ff0;
+  --accent-2: #4378d8;
+  --accent-ink: #9cc0ff;
+  --accent-soft: rgba(90, 143, 240, 0.14);
+  --accent-softer: rgba(90, 143, 240, 0.08);
+  --accent-line: rgba(90, 143, 240, 0.3);
+  --accent-contrast: #ffffff;
+}
+
+:root[data-accent="emerald"] {
+  --accent: #128a61;
+  --accent-2: #0d6e4d;
+  --accent-ink: #0d6e4d;
+  --accent-soft: rgba(18, 138, 97, 0.09);
+  --accent-softer: rgba(18, 138, 97, 0.055);
+  --accent-line: rgba(18, 138, 97, 0.26);
+}
+:root[data-theme="dark"][data-accent="emerald"] {
+  --accent: #2fb383;
+  --accent-2: #23946c;
+  --accent-ink: #8ee5c0;
+  --accent-soft: rgba(47, 179, 131, 0.13);
+  --accent-softer: rgba(47, 179, 131, 0.075);
+  --accent-line: rgba(47, 179, 131, 0.28);
+  --accent-contrast: #ffffff;
+}
+
+:root[data-accent="amber"] {
+  --accent: #b36a0c;
+  --accent-2: #8f5307;
+  --accent-ink: #8f5307;
+  --accent-soft: rgba(179, 106, 12, 0.1);
+  --accent-softer: rgba(179, 106, 12, 0.06);
+  --accent-line: rgba(179, 106, 12, 0.27);
+}
+:root[data-theme="dark"][data-accent="amber"] {
+  --accent: #c98a2b;
+  --accent-2: #a56e1d;
+  --accent-ink: #f7cc8a;
+  --accent-soft: rgba(201, 138, 43, 0.14);
+  --accent-softer: rgba(201, 138, 43, 0.08);
+  --accent-line: rgba(201, 138, 43, 0.28);
+  --accent-contrast: #ffffff;
+}
+
+:root[data-accent="rose"] {
+  --accent: #c23d63;
+  --accent-2: #9c2e4e;
+  --accent-ink: #9c2e4e;
+  --accent-soft: rgba(194, 61, 99, 0.09);
+  --accent-softer: rgba(194, 61, 99, 0.055);
+  --accent-line: rgba(194, 61, 99, 0.26);
+}
+:root[data-theme="dark"][data-accent="rose"] {
+  --accent: #d95c82;
+  --accent-2: #b64769;
+  --accent-ink: #ffb1c5;
+  --accent-soft: rgba(217, 92, 130, 0.13);
+  --accent-softer: rgba(217, 92, 130, 0.075);
+  --accent-line: rgba(217, 92, 130, 0.28);
+  --accent-contrast: #ffffff;
+}
+
+/* Syntax palette shared by the code editor and previews */
+:root {
+  --syntax-keyword: #a80009;
+  --syntax-string: #18794e;
+  --syntax-number: #a35f0a;
+  --syntax-comment: #9d9b96;
+  --syntax-function: #2563d9;
+  --syntax-type: #823a9e;
+  --syntax-variable: #1a1918;
+  --syntax-property: #45433f;
+  --syntax-operator: #77746f;
+  --syntax-meta: #8a5a0f;
+}
+
+:root[data-theme="dark"] {
+  --syntax-keyword: #ff8b90;
+  --syntax-string: #7fd6ac;
+  --syntax-number: #e7b26b;
+  --syntax-comment: #6b6b72;
+  --syntax-function: #7fb8ff;
+  --syntax-type: #d7a4ef;
+  --syntax-variable: #f1f1f2;
+  --syntax-property: #c5c5c9;
+  --syntax-operator: #a0a0a8;
+  --syntax-meta: #e5b05c;
+}

@@ -1,0 +1,948 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUpRight,
+  Brain,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleDashed,
+  Copy,
+  GitFork,
+  History,
+  Info,
+  Loader2,
+  RotateCcw,
+  ShieldAlert,
+  SkipForward,
+  X,
+  XCircle,
+} from "lucide-react";
+import { call } from "../bridge";
+import {
+  clockTime,
+  cx,
+  formatCost,
+  formatDuration,
+  formatNumber,
+  relativeTime,
+} from "../lib/format";
+import {
+  buildTimeline,
+  findSessionTitle,
+  liveSegmentsToItems,
+  type DisplayTool,
+  type RuntimeState,
+  type TimelineEntry,
+  type TurnDisplayItem,
+} from "../lib/runtime";
+import type {
+  CustomCommandView,
+  History as HistoryT,
+  Message,
+  ModelsReport,
+  PlanItem,
+  PromptRequest,
+  ProvidersState,
+  RewindPreview,
+  Session,
+  SessionState,
+  WorkspaceStatus,
+} from "../types";
+import { Composer } from "./Composer";
+import { DraftHero, MoteOrb } from "./DraftHero";
+import { AskCard, ApprovalCard } from "./InteractionCards";
+import { Markdown, Modal, Spinner, toast, toastError, confirmAction } from "./ui";
+import { ToolCard, toolDisplayName } from "./ToolCard";
+
+export interface ChatViewProps {
+  tabKey: string;
+  dir: string;
+  session: Session | null;
+  sessionId: string;
+  draft: boolean;
+  runtime: RuntimeState | null;
+  catalog: ModelsReport | null;
+  providers: ProvidersState | null;
+  currentModel: { provider: string; model: string } | null;
+  effort: string;
+  mode: string;
+  commands: CustomCommandView[];
+  workspaceName: string;
+  workspaceStatus: WorkspaceStatus | null;
+  runtimeAvailable: boolean | null;
+  runtimeError?: string;
+  onSend: (req: PromptRequest) => Promise<boolean>;
+  onStop: () => void;
+  onSelectModel: (provider: string, model: string) => void;
+  onSelectEffort: (level: string) => void;
+  onSelectMode: (mode: string) => void;
+  onSlashAction: (action: string) => void;
+  onRespondApproval: (approvalId: string, approved: boolean, always: boolean) => Promise<void>;
+  onRespondAsk: (askId: string, answer: string) => Promise<void>;
+  onWithdrawQueue: (itemId: string) => Promise<void>;
+  onClearQueue: () => Promise<void>;
+  onForked: (session: Session) => void;
+  onRuntimeReload: () => void;
+  onOpenSettings: (tab?: string) => void;
+  onTrust: () => void;
+  onOpenPanel: (tab: "context" | "changes" | "files" | "artifacts" | "agents") => void;
+}
+
+function useElapsed(startedAt: number | undefined, active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [active, startedAt]);
+  if (!active || !startedAt) return 0;
+  return Math.max(0, now - startedAt);
+}
+
+function formatElapsed(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+function copyText(text: string) {
+  navigator.clipboard?.writeText(text).then(
+    () => toast("已复制到剪贴板", "success", 1800),
+    () => toastError("复制到剪贴板失败"),
+  );
+}
+
+/* ------------------------------------------------------------------ blocks */
+
+function ThinkingBlock({ text, live, active }: { text: string; live?: boolean; active?: boolean }) {
+  const [open, setOpen] = useState<boolean>(Boolean(live && active));
+  const toggled = useRef(false);
+  const wasActive = useRef(Boolean(active));
+  useEffect(() => {
+    if (!live) return;
+    if (active && !wasActive.current && !toggled.current) setOpen(true);
+    if (!active && wasActive.current && !toggled.current) setOpen(false);
+    wasActive.current = Boolean(active);
+  }, [active, live]);
+  const preview = text.replace(/\s+/g, " ").trim().slice(0, 140);
+  return (
+    <div className={cx("thinking-block", open && "open")}>
+      <button
+        type="button"
+        className="thinking-head"
+        onClick={() => {
+          toggled.current = true;
+          setOpen((v) => !v);
+        }}
+        aria-expanded={open}
+      >
+        <span className={cx("thinking-icon", live && active && "active")}>
+          {live && active ? <Loader2 size={14} className="spin" /> : <Brain size={14} />}
+        </span>
+        <span className={cx("thinking-label", live && active && "shimmer")}>{live && active ? "思考中…" : "思考过程"}</span>
+        {!open && preview && <span className="thinking-preview">{preview}</span>}
+        <ChevronRight size={13} className="thinking-chevron" />
+      </button>
+      {open && (
+        <div className="thinking-body selectable">
+          <div className="thinking-rail" />
+          <div className="thinking-text">{text.trim()}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserMessage({
+  entry,
+  canRewind,
+  onCopy,
+  onFork,
+  onRewind,
+}: {
+  entry: Extract<TimelineEntry, { type: "user" }>;
+  canRewind: boolean;
+  onCopy: () => void;
+  onFork?: () => void;
+  onRewind?: () => void;
+}) {
+  const steer = entry.kind === "steer";
+  return (
+    <div className={cx("msg-user-row", steer && "is-steer")}>
+      <div className="msg-user-bubble selectable">
+        {steer && (
+          <div className="msg-steer-tag">
+            <ArrowUpRight size={12} /> 插话指令
+          </div>
+        )}
+        {entry.images.length > 0 && (
+          <div className="msg-images">
+            {entry.images.map((img, i) => (
+              <img key={i} src={`data:${img.mime_type};base64,${img.data}`} alt={img.name || "附件"} />
+            ))}
+          </div>
+        )}
+        {entry.content && <div className="msg-user-text">{entry.content}</div>}
+        <div className="msg-user-meta">
+          <span>{clockTime(entry.createdAt)}</span>
+        </div>
+      </div>
+      <div className="msg-user-actions">
+        <button type="button" className="icon-btn sm" title="复制消息" aria-label="复制消息" onClick={onCopy}>
+          <Copy size={13} />
+        </button>
+        {onFork && (
+          <button type="button" className="icon-btn sm" title="从此处分叉会话" aria-label="从此处分叉会话" onClick={onFork}>
+            <GitFork size={13} />
+          </button>
+        )}
+        {canRewind && onRewind && (
+          <button type="button" className="icon-btn sm" title="将文件回退到此处" aria-label="回退文件到此处" onClick={onRewind}>
+            <RotateCcw size={13} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AssistantTurn({
+  items,
+  live,
+  busy,
+  modelLabel,
+  isStreamingLast,
+  onCopy,
+  onFork,
+}: {
+  items: TurnDisplayItem[];
+  live?: boolean;
+  busy?: boolean;
+  modelLabel?: string;
+  isStreamingLast?: boolean;
+  onCopy: () => void;
+  onFork?: () => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className={cx("assistant-turn", live && "live")}>
+      <div className="assistant-avatar">
+        <MoteOrb size={26} />
+      </div>
+      <div className="assistant-main">
+        <div className="assistant-head">
+          <span className="assistant-name">Mote</span>
+          {modelLabel && <span className="assistant-model">{modelLabel}</span>}
+        </div>
+        <div className="assistant-items">
+          {items.map((item, i) => {
+            const isLast = i === items.length - 1;
+            if (item.type === "thinking") {
+              return <ThinkingBlock key={i} text={item.text} live={live} active={Boolean(busy && isLast)} />;
+            }
+            if (item.type === "text") {
+              return (
+                <div key={i} className="assistant-text">
+                  <Markdown text={item.text} />
+                  {live && busy && isLast && isStreamingLast && <span className="stream-caret" />}
+                </div>
+              );
+            }
+            if (item.type === "tool") {
+              return <ToolCard key={`${item.tool.callId}-${i}`} tool={item.tool} live={live} />;
+            }
+            return null;
+          })}
+        </div>
+        {(!live || !busy) && (
+          <div className="assistant-actions">
+            <button type="button" className="assistant-action-btn" onClick={onCopy}>
+              <Copy size={13} /> 复制
+            </button>
+            {onFork && (
+              <button type="button" className="assistant-action-btn" onClick={onFork}>
+                <GitFork size={13} /> 分叉
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PlanStrip({ plan }: { plan: PlanItem[] }) {
+  const [open, setOpen] = useState(false);
+  if (!plan.length) return null;
+  const done = plan.filter((p) => p.status === "completed").length;
+  const current = plan.find((p) => p.status === "in_progress") || plan.find((p) => p.status === "pending" || p.status === "failed");
+  const pct = Math.round((done / plan.length) * 100);
+  return (
+    <div className={cx("plan-strip", open && "open")}>
+      <button type="button" className="plan-strip-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className="plan-strip-badge">
+          <CheckCircle2 size={14} />
+        </span>
+        <span className="plan-strip-title">计划</span>
+        <span className="plan-strip-current truncate">{current ? current.title : "所有步骤已完成"}</span>
+        <span className="plan-strip-count mono">
+          {done}/{plan.length}
+        </span>
+        <span className="plan-strip-bar">
+          <span className="plan-strip-bar-fill" style={{ width: `${pct}%` }} />
+        </span>
+        <ChevronDown size={14} className="plan-strip-chevron" />
+      </button>
+      {open && (
+        <div className="plan-strip-body">
+          {plan.map((step, i) => {
+            const icon =
+              step.status === "completed" ? (
+                <CheckCircle2 size={15} className="plan-ic done" />
+              ) : step.status === "in_progress" ? (
+                <Loader2 size={15} className="plan-ic active spin" />
+              ) : step.status === "failed" ? (
+                <XCircle size={15} className="plan-ic failed" />
+              ) : step.status === "skipped" ? (
+                <SkipForward size={15} className="plan-ic skipped" />
+              ) : (
+                <Circle size={15} className="plan-ic pending" />
+              );
+            return (
+              <div key={step.id || i} className={cx("plan-step", `status-${step.status}`)}>
+                <span className="plan-step-icon">{icon}</span>
+                <span className="plan-step-title">{step.title}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function stopReasonLabel(reason: string): string {
+  switch (reason) {
+    case "end_turn":
+      return "已完成";
+    case "max_tokens":
+      return "达到最大长度";
+    case "interrupted":
+      return "已中断";
+    case "error":
+      return "出错";
+    case "stop_sequence":
+      return "命中停止词";
+    default:
+      return reason.replace(/_/g, " ");
+  }
+}
+
+/* ------------------------------------------------------------------ main */
+
+export function ChatView(props: ChatViewProps) {
+  const {
+    dir,
+    session,
+    sessionId,
+    draft,
+    runtime: rt,
+    catalog,
+    providers,
+    currentModel,
+    effort,
+    mode,
+    commands,
+    workspaceName,
+    workspaceStatus,
+    runtimeAvailable,
+    runtimeError,
+    tabKey,
+    onSend,
+    onStop,
+    onSelectModel,
+    onSelectEffort,
+    onSelectMode,
+    onSlashAction,
+    onRespondApproval,
+    onRespondAsk,
+    onWithdrawQueue,
+    onClearQueue,
+    onForked,
+    onRuntimeReload,
+    onOpenSettings,
+    onTrust,
+    onOpenPanel,
+  } = props;
+
+  const [prefill, setPrefill] = useState("");
+  const [prefillNonce, setPrefillNonce] = useState(0);
+  const [rewind, setRewind] = useState<{ messageId: string; preview: RewindPreview } | null>(null);
+  const [rewinding, setRewinding] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const forceScroll = useRef(true);
+  const nearBottom = useRef(true);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const prevSessionKey = useRef<string>("");
+
+  const busy = Boolean(rt?.busy);
+  const elapsed = useElapsed(rt?.startedAt, busy);
+
+  const timeline = useMemo(() => buildTimeline(rt?.messages || []), [rt?.messages]);
+  const pendingUsers = useMemo<TimelineEntry[]>(
+    () =>
+      (rt?.pendingUser || []).map((m) => ({
+        type: "user" as const,
+        id: m.id,
+        content: m.content || "",
+        images: m.images || [],
+        createdAt: m.created_at || "",
+        messageId: m.id,
+      })),
+    [rt?.pendingUser],
+  );
+
+  const liveItems = useMemo(() => liveSegmentsToItems(rt?.segments || []), [rt?.segments]);
+  const liveExtras = useMemo(() => {
+    return (rt?.segments || []).filter((s) => s.kind === "error" || s.kind === "notice" || s.kind === "steer");
+  }, [rt?.segments]);
+  const lastSegKind = rt?.segments?.length ? rt.segments[rt.segments.length - 1].kind : null;
+
+  const statusPhrase = useMemo(() => {
+    if (!busy) return "";
+    const segs = rt?.segments || [];
+    const last = segs[segs.length - 1];
+    if (!last) return "开始回合";
+    if (last.kind === "thinking") return "思考中";
+    if (last.kind === "text") return "正在编写";
+    if (last.kind === "tool") return last.tool.status === "running" ? `正在运行 ${toolDisplayName(last.tool.name)}` : "处理中";
+    return "处理中";
+  }, [busy, rt?.segments]);
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    nearBottom.current = true;
+    setShowScrollBtn(false);
+  }, []);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    nearBottom.current = dist < 150;
+    setShowScrollBtn(dist > 220);
+  };
+
+  // On session change reset scroll.
+  useEffect(() => {
+    if (prevSessionKey.current !== tabKey) {
+      prevSessionKey.current = tabKey;
+      forceScroll.current = true;
+    }
+  }, [tabKey]);
+
+  // Auto-follow when content changes and user is near the bottom.
+  useEffect(() => {
+    if (!rt?.loaded) return;
+    if (nearBottom.current || forceScroll.current) {
+      const id = requestAnimationFrame(() => {
+        scrollToBottom(false);
+        forceScroll.current = false;
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [
+    rt?.messages.length,
+    rt?.pendingUser.length,
+    rt?.segments,
+    rt?.busy,
+    rt?.approvals.length,
+    rt?.asks.length,
+    rt?.plan,
+    rt?.loaded,
+    scrollToBottom,
+  ]);
+
+  const handleCopy = (text: string) => copyText(text);
+
+  const handleFork = async (messageId: string) => {
+    if (!sessionId) return;
+    try {
+      const forked = await call("Fork", dir, sessionId, messageId, "");
+      toast("会话已分叉", "success");
+      onForked(forked);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
+  const openRewind = async (messageId: string) => {
+    if (!sessionId) return;
+    try {
+      const preview = await call("RewindPreview", dir, sessionId, messageId);
+      setRewind({ messageId, preview });
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
+  const confirmRewind = async () => {
+    if (!rewind || !sessionId) return;
+    setRewinding(true);
+    try {
+      const result = await call("Rewind", dir, sessionId, rewind.messageId);
+      toast(`回退完成 — 已恢复 ${result.restored_files} 个文件`, "success");
+      setRewind(null);
+      onRuntimeReload();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setRewinding(false);
+    }
+  };
+
+  const composer = (
+    <Composer
+      dir={dir}
+      sessionId={sessionId}
+      busy={busy}
+      stopping={rt?.stopping}
+      catalog={catalog}
+      providers={providers}
+      currentModel={currentModel}
+      effort={effort}
+      mode={mode}
+      commands={commands}
+      autoFocus={draft}
+      prefill={prefill}
+      prefillNonce={prefillNonce}
+      hero={draft}
+      onSend={async (req) => {
+        forceScroll.current = true;
+        return onSend(req);
+      }}
+      onStop={onStop}
+      onSelectModel={onSelectModel}
+      onSelectEffort={onSelectEffort}
+      onSelectMode={onSelectMode}
+      onSlashAction={onSlashAction}
+      onOpenProviders={() => onOpenSettings("providers")}
+    />
+  );
+
+  /* ------------------------------ draft tab ------------------------------ */
+  if (draft || !sessionId) {
+    return (
+      <div className="chat chat-draft">
+        <div className="chat-scroll">
+          <div className="chat-draft-inner">
+            {runtimeAvailable === false && (
+              <div className="chat-banner error" style={{ marginBottom: 14 }}>
+                <AlertTriangle size={15} />
+                <div>
+                  <strong>Mote 运行时不可用</strong>
+                  <span>{runtimeError || "无法启动 Mote 可执行文件，请打开 设置 → 关于与诊断。"}</span>
+                </div>
+                <button type="button" className="btn btn-sm" onClick={() => onOpenSettings("about")}>
+                  详情
+                </button>
+              </div>
+            )}
+            <DraftHero
+              workspaceName={workspaceName}
+              workspaceStatus={workspaceStatus}
+              onTrust={onTrust}
+              onPickSuggestion={(prompt) => {
+                setPrefill(prompt);
+                setPrefillNonce((n) => n + 1);
+              }}
+            />
+            <div className="draft-composer">{composer}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!rt || (rt.loading && !rt.loaded)) {
+    return (
+      <div className="chat chat-centered">
+        <div className="chat-loading">
+          <Spinner />
+          <span>正在加载会话…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!rt.loaded && rt.error) {
+    return (
+      <div className="chat chat-centered">
+        <div className="chat-error-card">
+          <div className="chat-error-icon">
+            <AlertTriangle size={22} />
+          </div>
+          <strong>无法打开此会话</strong>
+          <p selectable-style="true">{rt.error}</p>
+          <div className="row" style={{ justifyContent: "center", marginTop: 6 }}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRuntimeReload}>
+              <RotateCcw size={14} /> 重试
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onOpenSettings("about")}>
+              诊断
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const needsTrust = Boolean(workspaceStatus?.projectConfig && !workspaceStatus?.trusted);
+  const sessionTitle = session?.title || findSessionTitle([], sessionId);
+  const isEmpty = timeline.length === 0 && pendingUsers.length === 0 && (rt.segments || []).length === 0 && !busy;
+  const modelLabel = rt.model?.model || session?.model || "";
+  const queueItems = [...(rt.queue.steering || []), ...(rt.queue.followup || [])];
+
+  return (
+    <div className="chat">
+      <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
+        <div className="chat-inner">
+          {runtimeAvailable === false && (
+            <div className="chat-banner error">
+              <AlertTriangle size={15} />
+              <div>
+                <strong>Mote 运行时不可用</strong>
+                <span>{runtimeError || "无法启动运行时，请检查 设置 → 关于。"}</span>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => onOpenSettings("about")}>
+                详情
+              </button>
+            </div>
+          )}
+          {needsTrust && (
+            <div className="trust-banner compact">
+              <span className="trust-banner-icon">
+                <ShieldAlert size={16} />
+              </span>
+              <div className="trust-banner-text">
+                <strong>工作区未受信任</strong>
+                <span>项目规则、技能、MCP 服务器与插件已禁用。</span>
+              </div>
+              <button type="button" className="btn btn-sm btn-soft" onClick={onTrust}>
+                信任
+              </button>
+            </div>
+          )}
+
+          {timeline.map((entry) => {
+            if (entry.type === "user") {
+              return (
+                <UserMessage
+                  key={entry.id}
+                  entry={entry}
+                  canRewind={Boolean(entry.messageId && !entry.messageId.startsWith("optimistic"))}
+                  onCopy={() => handleCopy(entry.content)}
+                  onFork={entry.messageId && !entry.messageId.startsWith("optimistic") ? () => void handleFork(entry.messageId) : undefined}
+                  onRewind={entry.messageId && !entry.messageId.startsWith("optimistic") ? () => void openRewind(entry.messageId) : undefined}
+                />
+              );
+            }
+            if (entry.type === "assistant") {
+              const textParts = entry.items.filter((it) => it.type === "text").map((it) => (it as { text: string }).text);
+              return (
+                <AssistantTurn
+                  key={entry.id}
+                  items={entry.items}
+                  modelLabel={modelLabel}
+                  onCopy={() => handleCopy(textParts.join("\n\n"))}
+                  onFork={entry.messageId ? () => void handleFork(entry.messageId!) : undefined}
+                />
+              );
+            }
+            if (entry.type === "compaction") {
+              return (
+                <div key={entry.id} className="chat-divider">
+                  <span className="chat-divider-line" />
+                  <span className="chat-divider-label">
+                    <History size={12} /> {entry.text || "上下文已压缩"}
+                  </span>
+                  <span className="chat-divider-line" />
+                </div>
+              );
+            }
+            return (
+              <div key={entry.id} className="chat-notice-row">
+                <Info size={13} /> {entry.text}
+              </div>
+            );
+          })}
+
+          {pendingUsers.map((entry) =>
+            entry.type === "user" ? (
+              <UserMessage
+                key={entry.id}
+                entry={entry}
+                canRewind={false}
+                onCopy={() => handleCopy(entry.content)}
+              />
+            ) : null,
+          )}
+
+          {(rt.segments.length > 0 || busy) && (
+            <div className="assistant-turn live">
+              <div className="assistant-avatar">
+                <MoteOrb size={26} />
+              </div>
+              <div className="assistant-main">
+                <div className="assistant-head">
+                  <span className="assistant-name">Mote</span>
+                  {modelLabel && <span className="assistant-model">{modelLabel}</span>}
+                  {busy && (
+                    <span className="assistant-live-badge">
+                      <span className="pulse-dot" /> 实时
+                    </span>
+                  )}
+                </div>
+                <div className="assistant-items">
+                  {rt.segments.map((seg, i) => {
+                    const isLast = i === rt.segments.length - 1;
+                    switch (seg.kind) {
+                      case "thinking":
+                        return <ThinkingBlock key={i} text={seg.text} live active={Boolean(busy && isLast)} />;
+                      case "text":
+                        return (
+                          <div key={i} className="assistant-text">
+                            <Markdown text={seg.text} />
+                            {busy && isLast && <span className="stream-caret" />}
+                          </div>
+                        );
+                      case "tool":
+                        return <ToolCard key={`${seg.tool.callId}-${i}`} tool={{
+                          callId: seg.tool.callId,
+                          name: seg.tool.name,
+                          args: seg.tool.args,
+                          risk: seg.tool.risk,
+                          status: seg.tool.status,
+                          content: seg.tool.content ?? (seg.tool.output || undefined),
+                          isError: seg.tool.isError,
+                          durationMs: seg.tool.durationMs,
+                          exitCode: seg.tool.exitCode,
+                          timedOut: seg.tool.timedOut,
+                          statusText: seg.tool.statusText,
+                        }} live />;
+                      case "error":
+                        return (
+                          <div key={i} className="live-error">
+                            <AlertTriangle size={15} />
+                            <div className="selectable">{seg.text}</div>
+                          </div>
+                        );
+                      case "notice":
+                        return (
+                          <div key={i} className="chat-notice-row">
+                            <Info size={13} /> {seg.text}
+                          </div>
+                        );
+                      case "steer":
+                        return (
+                          <div key={i} className="steer-event">
+                            <ArrowUpRight size={13} /> <span className="steer-event-label">插话</span>
+                            <span className="selectable">{seg.text}</span>
+                          </div>
+                        );
+                      default:
+                        return null;
+                    }
+                  })}
+                </div>
+                {busy && (
+                  <div className="turn-live-status">
+                    <span className="spinner" style={{ width: 13, height: 13 }} />
+                    <span>{statusPhrase}</span>
+                    <span className="turn-live-dot">·</span>
+                    <span className="mono">{elapsed > 0 ? formatElapsed(elapsed) : "0s"}</span>
+                  </div>
+                )}
+                {!busy && rt.segments.length > 0 && (
+                  <div className="turn-summary">
+                    {rt.lastStopReason && (
+                      <span className={cx("badge", rt.lastStopReason === "error" ? "badge-red" : "badge-plain")}>
+                        {stopReasonLabel(rt.lastStopReason)}
+                      </span>
+                    )}
+                    {rt.lastDurationMs != null && <span className="turn-summary-item mono">{formatDuration(rt.lastDurationMs)}</span>}
+                    {rt.usage && (
+                      <>
+                        <span className="turn-summary-item mono">
+                          ↑ {formatNumber(rt.usage.input_tokens)} ↓ {formatNumber(rt.usage.output_tokens)}
+                        </span>
+                        {Boolean(rt.usage.cost_usd) && <span className="turn-summary-item mono">{formatCost(rt.usage.cost_usd)}</span>}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {rt.interrupted && !busy && (
+            <div className="chat-banner warn">
+              <AlertTriangle size={15} />
+              <div>
+                <strong>上一回合已中断</strong>
+                <span>发送后续消息以继续。已应用的更改可能需要审查。</span>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => onOpenPanel("changes")}>
+                查看更改
+              </button>
+            </div>
+          )}
+
+          {isEmpty && (
+            <div className="chat-empty">
+              <MoteOrb size={38} />
+              <strong>{sessionTitle === "New Session" ? "准备就绪" : sessionTitle}</strong>
+              <p>发送一个任务即可开始会话。使用 @ 引用文件，使用 / 调用命令。</p>
+              <div className="chat-empty-chips">
+                {["总结此仓库", "查找并修复失败的测试", "审查未提交的更改"].map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    className="chat-empty-chip"
+                    onClick={() =>
+                      void onSend({
+                        text:
+                          text === "总结此仓库"
+                            ? "探索此工作区，并用确切的文件路径总结它的架构、入口与约定。"
+                            : text === "查找并修复失败的测试"
+                              ? "运行测试套件，找出失败的根本原因，并用最小的修改修复它们。"
+                              : "审查当前未提交的更改，找出缺陷、风险与缺失的测试。不要修改任何文件。",
+                      })
+                    }
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        {showScrollBtn && (
+          <button type="button" className="scroll-bottom-btn" onClick={() => scrollToBottom(true)} aria-label="滚动到底部">
+            <ArrowDown size={16} />
+          </button>
+        )}
+      </div>
+
+      <div className="chat-dock">
+        <div className="chat-dock-inner">
+          {rt.plan.length > 0 && <PlanStrip plan={rt.plan} />}
+          {queueItems.length > 0 && (
+            <div className="queue-tray">
+              <div className="queue-head">
+                <span className="queue-title">
+                  {rt.busy ? "接下来" : "已排队"} <span className="badge badge-plain">{queueItems.length}</span>
+                </span>
+                <button type="button" className="queue-clear" onClick={() => void onClearQueue().catch(toastError)}>
+                  清空全部
+                </button>
+              </div>
+              <div className="queue-list">
+                {queueItems.map((item) => (
+                  <div key={item.id} className="queue-item">
+                    <span className={cx("badge", item.kind === "steer" ? "badge-accent" : "badge-blue")}>
+                      {item.kind === "steer" ? "插话" : "后续消息"}
+                    </span>
+                    <span className="queue-text truncate" title={item.text}>
+                      {item.text}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn sm"
+                      aria-label="撤回排队消息"
+                      title="撤回"
+                      onClick={() => void onWithdrawQueue(item.id).catch(toastError)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(rt.approvals.length > 0 || rt.asks.length > 0) && (
+            <div className="interaction-stack">
+              {rt.approvals.map((a) => (
+                <ApprovalCard key={a.approvalId} approval={a} onRespond={(approved, always) => onRespondApproval(a.approvalId, approved, always)} />
+              ))}
+              {rt.asks.map((a) => (
+                <AskCard key={a.askId} ask={a} onAnswer={(answer) => onRespondAsk(a.askId, answer)} />
+              ))}
+            </div>
+          )}
+
+          {composer}
+        </div>
+      </div>
+
+      <Modal
+        open={Boolean(rewind)}
+        onClose={() => !rewinding && setRewind(null)}
+        title="回退到此消息"
+        subtitle="文件将恢复到发送此消息之前的状态。Shell 与外部副作用不会回退。"
+        icon={<RotateCcw size={18} />}
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" disabled={rewinding} onClick={() => setRewind(null)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={rewinding || !rewind?.preview.can_rewind}
+              onClick={() => void confirmRewind()}
+            >
+              {rewinding ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <RotateCcw size={14} />}
+              回退并恢复文件
+            </button>
+          </>
+        }
+      >
+        {rewind && (
+          <div className="rewind-preview">
+            {!rewind.preview.can_rewind && (
+              <div className="hint hint-warn">
+                <AlertTriangle size={14} />
+                <div>{rewind.preview.reason || "此消息无法回退。"}</div>
+              </div>
+            )}
+            {rewind.preview.files.length === 0 ? (
+              <p style={{ color: "var(--muted)", fontSize: 12.5 }}>此消息之后没有任何关联的文件更改。</p>
+            ) : (
+              <div className="rewind-files">
+                {rewind.preview.files.map((f) => (
+                  <div key={f.path} className="rewind-file">
+                    <span className={cx("badge", f.action === "delete" ? "badge-red" : f.action === "restore" ? "badge-amber" : "badge-plain")}>
+                      {f.action}
+                    </span>
+                    <span className="mono truncate">{f.path}</span>
+                    {f.conflict && <span className="badge badge-red">冲突</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {rewind.preview.note && <p className="rewind-note">{rewind.preview.note}</p>}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,13 @@
+.DS_Store
+.idea/
+/bin/
+/dist/
+/.cache/
+/resources/darwin-*/
+/resources/windows-*/
+/resources/linux-*/
+/resources/node_modules/
+/webapp/node_modules/
+/webapp/dist/
+__pycache__/
+*.pyc
