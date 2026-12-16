@@ -541,17 +541,6 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
             {!isGit ? (
               <div className="chg-notgit">
                 <Hint tone="accent">当前目录不是 Git 仓库 — 可在“会话”中查看智能体的编辑快照。</Hint>
-                <div className="chg-notgit-actions">
-                  <Button size="sm" variant="soft" onClick={() => setView("session")}>
-                    <GitCommit size={13} />
-                    查看会话更改
-                  </Button>
-                  {sessionChanges.length > 0 && (
-                    <span className="rp-chip">
-                      会话中有 {sessionChanges.length} 个文件
-                    </span>
-                  )}
-                </div>
               </div>
             ) : gitChanges.length === 0 ? (
               <div className="chg-clean">

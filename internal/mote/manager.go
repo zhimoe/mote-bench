@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -282,6 +284,19 @@ func (m *Manager) resolve(ctx context.Context) BinaryInfo {
 	return info
 }
 
+func archiveFingerprint(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
@@ -350,9 +365,12 @@ func (m *Manager) Install(ctx context.Context, force bool) error {
 	if runtime.GOOS == "windows" {
 		binName += ".exe"
 	}
+	stamp := archiveFingerprint(archive)
 	if !force && fileExists(filepath.Join(target, filepath.FromSlash(binName))) {
-		m.Refresh()
-		return nil
+		if data, err := os.ReadFile(filepath.Join(target, ".archive-sha256")); err == nil && strings.TrimSpace(string(data)) == stamp {
+			m.Refresh()
+			return nil
+		}
 	}
 	if err := os.MkdirAll(runtimeRoot(dataDir), 0o700); err != nil {
 		return err
@@ -424,6 +442,11 @@ func (m *Manager) Install(ctx context.Context, force bool) error {
 	}
 	if !seen[binName] {
 		return errors.New("bundled Mote archive is missing bin/mote")
+	}
+	if stamp != "" {
+		if err := os.WriteFile(filepath.Join(tmp, ".archive-sha256"), []byte(stamp+"\n"), 0o600); err != nil {
+			return err
+		}
 	}
 	_ = os.RemoveAll(target)
 	if err := os.Rename(tmp, target); err != nil {

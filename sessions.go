@@ -135,7 +135,7 @@ func (d *Desktop) defaultPermissionMode() string {
 	if d.config != nil {
 		if settings, err := d.config.ReadSettings(); err == nil {
 			switch mode := strings.ToLower(strings.TrimSpace(settings.PermissionsMode)); mode {
-			case "ask", "auto", "plan", "yolo":
+			case "auto", "plan", "yolo":
 				return mode
 			}
 		}
@@ -151,8 +151,8 @@ func (d *Desktop) Create(ctx context.Context, dir, title string) (result mote.Se
 	}
 	sess, err := srv.Client().CreateSession(ctx, strings.TrimSpace(title))
 	if err == nil {
-		// Mote's own default is "ask"; MoteDesk defaults new sessions to "auto"
-		// unless the user configured another default in Settings → Permissions.
+		// MoteDesk defaults new sessions to "auto" unless the user configured
+		// another default in Settings → Permissions.
 		if mode := d.defaultPermissionMode(); mode != "" {
 			if applied, merr := srv.Client().SetSessionMode(ctx, sess.ID, mode); merr == nil {
 				sess.PermissionMode = applied

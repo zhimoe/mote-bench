@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { call } from "../../bridge";
 import type { BrowserStatus, Diagnostics, MoteState } from "../../types";
-import { cx } from "../../lib/format";
+import { cx, normalizePermissionMode } from "../../lib/format";
 import { Button, Hint, Spinner, confirmAction, toast, toastError } from "../ui";
 import { PathRow, SettingsSection, Skeleton, copyText, errMessage } from "./shared";
 
@@ -83,17 +83,13 @@ function sourceLabel(source?: string): string {
 
 function prettyMode(mode: string): string {
   if (!mode) return "—";
-  switch (mode.toLowerCase()) {
-    case "ask":
-      return "询问";
-    case "auto":
-      return "自动";
+  switch (normalizePermissionMode(mode)) {
     case "plan":
       return "计划";
     case "yolo":
       return "YOLO";
     default:
-      return mode.charAt(0).toUpperCase() + mode.slice(1);
+      return "自动";
   }
 }
 

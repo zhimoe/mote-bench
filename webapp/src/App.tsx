@@ -23,7 +23,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { call, on } from "./bridge";
-import { cx } from "./lib/format";
+import { cx, normalizePermissionMode } from "./lib/format";
 import {
   applySessionEvent,
   approvalFromPayload,
@@ -1245,9 +1245,11 @@ export default function App() {
   const currentEffort = isDraftComposer
     ? draftCfg.effort ?? catalog?.active?.thinking_level ?? ""
     : activeRuntime?.thinkingLevel ?? catalog?.active?.thinking_level ?? "";
-  const currentMode = isDraftComposer
-    ? draftCfg.mode || settingsDefaults?.permissionsMode || "auto"
-    : activeRuntime?.mode || activeSession?.permission_mode || settingsDefaults?.permissionsMode || "auto";
+  const currentMode = normalizePermissionMode(
+    isDraftComposer
+      ? draftCfg.mode || settingsDefaults?.permissionsMode
+      : activeRuntime?.mode || activeSession?.permission_mode || settingsDefaults?.permissionsMode,
+  );
   const modelLabel = currentModel ? `${currentModel.provider}/${currentModel.model}` : "";
 
   const runtimeAvailable = moteState ? Boolean(moteState.available) && !moteState.serverError : null;
@@ -1288,7 +1290,7 @@ export default function App() {
       provider: activeRuntime.model?.provider || activeSession.provider,
       model: activeRuntime.model?.model || activeSession.model,
       thinking_level: activeRuntime.thinkingLevel,
-      mode: activeRuntime.mode || activeSession.permission_mode,
+      mode: normalizePermissionMode(activeRuntime.mode || activeSession.permission_mode),
       steering: activeRuntime.queue.steering,
       followup: activeRuntime.queue.followup,
       pending_approvals: [],

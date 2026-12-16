@@ -12,7 +12,6 @@ import {
   ImagePlus,
   Paperclip,
   ShieldCheck,
-  ShieldQuestion,
   Slash,
   Square,
   Terminal,
@@ -57,10 +56,9 @@ export interface ComposerProps {
 }
 
 export const MODES: Array<{ value: string; label: string; desc: string; icon: React.ReactNode }> = [
-  { value: "ask", label: "询问", desc: "写入与命令执行前需要批准", icon: <ShieldQuestion size={14} /> },
-  { value: "auto", label: "自动", desc: "自动批准读取与工作区编辑；命令仍需批准", icon: <ShieldCheck size={14} /> },
+  { value: "auto", label: "自动", desc: "自动批准读取、工作区写入与普通命令；敏感文件、凭据访问与破坏性命令仍需批准", icon: <ShieldCheck size={14} /> },
   { value: "plan", label: "规划", desc: "只读的规划与审查模式", icon: <ClipboardList size={14} /> },
-  { value: "yolo", label: "全部放行", desc: "除拒绝规则与受保护路径外全部自动批准", icon: <Zap size={14} /> },
+  { value: "yolo", label: "全部放行", desc: "跳过常规文件与命令审批；拒绝规则、敏感路径与凭据访问仍受保护", icon: <Zap size={14} /> },
 ];
 
 function effortLabel(level: string): string {
@@ -121,9 +119,8 @@ function stripFrontmatter(content: string): string {
 
 const BUILTIN_SLASH: Array<{ id: string; label: string; desc: string; icon: React.ReactNode }> = [
   { id: "plan", label: "规划模式", desc: "切换到只读规划", icon: <ClipboardList size={14} /> },
-  { id: "auto", label: "自动模式", desc: "自动批准读取与工作区写入", icon: <ShieldCheck size={14} /> },
-  { id: "ask", label: "询问模式", desc: "写入与命令执行前需要批准", icon: <ShieldQuestion size={14} /> },
-  { id: "yolo", label: "全部放行模式", desc: "除拒绝规则外自动批准工具", icon: <Zap size={14} /> },
+  { id: "auto", label: "自动模式", desc: "自动批准读取、工作区写入与普通命令", icon: <ShieldCheck size={14} /> },
+  { id: "yolo", label: "全部放行模式", desc: "跳过常规审批，保留拒绝规则与敏感保护", icon: <Zap size={14} /> },
   { id: "compact", label: "压缩上下文", desc: "总结当前对话", icon: <Brain size={14} /> },
   { id: "export", label: "导出会话", desc: "将当前对话保存为 Markdown", icon: <FileCode2 size={14} /> },
   { id: "fork", label: "分叉会话", desc: "在会话的新副本中继续", icon: <Terminal size={14} /> },
@@ -414,7 +411,7 @@ export function Composer(props: ComposerProps) {
     if (!item) return;
     setMention(null);
     if (item.builtin) {
-      if (["ask", "auto", "plan", "yolo"].includes(item.id)) {
+      if (["auto", "plan", "yolo"].includes(item.id)) {
         onSelectMode(item.id);
         setText("");
       } else if (item.id === "clear") {
@@ -788,7 +785,7 @@ export function Composer(props: ComposerProps) {
                     className={cx("composer-menu-item mode-item", (mode || "auto") === m.value && "selected")}
                     onClick={() => {
                       setOpenMenu(null);
-                      if ((mode || "ask") !== m.value) onSelectMode(m.value);
+                      if ((mode || "auto") !== m.value) onSelectMode(m.value);
                     }}
                   >
                     <span className={`composer-mode-icon mode-${m.value}`}>{m.icon}</span>

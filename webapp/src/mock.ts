@@ -170,7 +170,7 @@ index 0000000..b4c5d6e
 /* -------------------------------- sessions ------------------------------- */
 
 let sessions: T.Session[] = [
-  { id: "s1", title: "Add streaming command palette with fuzzy search", workspace: DIR, provider: "deepseek", model: "deepseek-flash", permission_mode: "ask", created_at: iso(-1000 * 60 * 92), updated_at: iso(-1000 * 60 * 5) },
+  { id: "s1", title: "Add streaming command palette with fuzzy search", workspace: DIR, provider: "deepseek", model: "deepseek-flash", permission_mode: "auto", created_at: iso(-1000 * 60 * 92), updated_at: iso(-1000 * 60 * 5) },
   { id: "s2", title: "Fix flaky auth refresh test", workspace: DIR, provider: "deepseek", model: "deepseek-v4-pro", permission_mode: "auto", created_at: iso(-1000 * 60 * 60 * 26), updated_at: iso(-1000 * 60 * 60 * 2) },
   { id: "s3", title: "Refactor settings into modular panels", workspace: DIR, provider: "anthropic", model: "claude-sonnet-4-20250514", permission_mode: "plan", created_at: iso(-1000 * 60 * 60 * 50), updated_at: iso(-1000 * 60 * 60 * 20) },
   { id: "s4", title: "Audit MCP startup timeout handling", workspace: DIR, provider: "deepseek", model: "deepseek-flash", created_at: iso(-1000 * 60 * 60 * 74), updated_at: iso(-1000 * 60 * 60 * 66) },

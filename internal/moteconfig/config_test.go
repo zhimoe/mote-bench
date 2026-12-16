@@ -225,3 +225,28 @@ func TestTestProvider(t *testing.T) {
 		t.Fatalf("anthropic TestProvider = %+v path=%q key=%q", ares, antPath, antKey)
 	}
 }
+
+func TestSettingsPermissionModeValidation(t *testing.T) {
+	s := newTestStore(t)
+	if err := os.WriteFile(ConfigPath(), []byte(`{"permissions":{"mode":"turbo"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.ReadSettings()
+	if err != nil || settings.PermissionsMode != "auto" {
+		t.Fatalf("invalid stored mode should fall back to auto: %+v, %v", settings, err)
+	}
+	settings.PermissionsMode = "turbo"
+	if err := s.SaveSettings(settings); err == nil || !strings.Contains(err.Error(), "permission mode") {
+		t.Fatalf("invalid mode save error = %v", err)
+	}
+	for _, mode := range []string{"auto", "plan", "yolo"} {
+		settings.PermissionsMode = mode
+		if err := s.SaveSettings(settings); err != nil {
+			t.Fatalf("save mode %q: %v", mode, err)
+		}
+		after, err := s.ReadSettings()
+		if err != nil || after.PermissionsMode != mode {
+			t.Fatalf("mode %q round-trip = %+v, %v", mode, after, err)
+		}
+	}
+}

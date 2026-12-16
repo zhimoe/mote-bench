@@ -468,7 +468,7 @@ export interface ProviderTestResult {
 
 export interface RuntimeSettings {
   defaultProvider: string;
-  permissionsMode: "ask" | "auto" | "plan" | "yolo" | string;
+  permissionsMode: "auto" | "plan" | "yolo" | string;
   allow: string[];
   ask: string[];
   deny: string[];

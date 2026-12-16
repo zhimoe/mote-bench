@@ -785,6 +785,15 @@ type RuntimeSettings struct {
 	PluginsEnabled    bool     `json:"pluginsEnabled"`
 }
 
+func normalizePermissionMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "auto", "plan", "yolo":
+		return strings.ToLower(strings.TrimSpace(mode))
+	default:
+		return "auto"
+	}
+}
+
 func sliceStrings(v any) []string {
 	arr, _ := v.([]any)
 	out := make([]string, 0, len(arr))
@@ -812,7 +821,7 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	plugins, _ := raw["plugins"].(map[string]any)
 	out := RuntimeSettings{
 		DefaultProvider: cmp.Or(creds.DefaultProvider, stringVal(raw, "default_provider"), "deepseek"),
-		PermissionsMode: cmp.Or(stringVal(perm, "mode"), "auto"),
+		PermissionsMode: normalizePermissionMode(cmp.Or(stringVal(perm, "mode"), "auto")),
 		Allow:           sliceStrings(perm["allow"]), Ask: sliceStrings(perm["ask"]), Deny: sliceStrings(perm["deny"]),
 		ProtectedPaths:  sliceStrings(perm["protected_paths"]),
 		AllowPrivateNet: boolVal(perm, "allow_private_net"),
@@ -871,9 +880,9 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 func (s *Store) SaveSettings(in RuntimeSettings) error {
 	mode := strings.ToLower(strings.TrimSpace(in.PermissionsMode))
 	switch mode {
-	case "ask", "auto", "plan", "yolo":
+	case "auto", "plan", "yolo":
 	default:
-		return errors.New("permission mode must be ask, auto, plan, or yolo")
+		return errors.New("permission mode must be auto, plan, or yolo")
 	}
 	sandboxMode := strings.TrimSpace(in.SandboxMode)
 	switch sandboxMode {

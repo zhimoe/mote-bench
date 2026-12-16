@@ -92,17 +92,18 @@ export function shortPath(path: string, home?: string): string {
   return path;
 }
 
+export function normalizePermissionMode(mode?: string | null): string {
+  const m = (mode || "").toLowerCase();
+  return m === "auto" || m === "plan" || m === "yolo" ? m : "auto";
+}
+
 export function modeLabel(mode?: string | null): string {
-  switch ((mode || "auto").toLowerCase()) {
-    case "ask":
-      return "询问";
-    case "auto":
-      return "自动";
+  switch (normalizePermissionMode(mode)) {
     case "plan":
       return "规划";
     case "yolo":
       return "全部放行";
     default:
-      return mode || "自动";
+      return "自动";
   }
 }

@@ -218,8 +218,8 @@ func mustState(t *testing.T, c *Client, sid string) SessionState {
 	return st
 }
 
-// TestApprovalFlow drives a tool call that requires human approval under
-// permissions.mode=ask and verifies approval_required/resolution and execution.
+// TestApprovalFlow drives a tool call gated by an explicit ask rule in auto
+// mode and verifies approval_required/resolution and execution.
 func TestApprovalFlow(t *testing.T) {
 	bin := testMoteBinary(t)
 	if _, err := exec.LookPath("git"); err != nil {
@@ -270,7 +270,7 @@ func TestApprovalFlow(t *testing.T) {
 			"provider": "openai", "base_url": llm.URL + "/v1", "model": "mock-model",
 			"api_key_env": "MOCK_MODEL_KEY", "max_tokens": 1024, "context_window": 128000,
 		}},
-		"permissions": map[string]any{"mode": "ask", "allow": []string{}, "ask": []string{}, "deny": []string{}, "protected_paths": []string{}},
+		"permissions": map[string]any{"mode": "auto", "allow": []string{}, "ask": []string{"run_command(echo approved-ok)"}, "deny": []string{}, "protected_paths": []string{}},
 		"sandbox":     map[string]any{"mode": "workspace-write", "require": true},
 		"plugins":     map[string]any{"enabled": false},
 	}

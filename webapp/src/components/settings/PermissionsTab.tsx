@@ -5,7 +5,6 @@ import {
   Flame,
   FolderLock,
   Gauge,
-  Hand,
   ListChecks,
   Lock,
   RefreshCw,
@@ -48,7 +47,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   pluginsEnabled: true,
 };
 
-const PERMISSION_MODES = ["ask", "auto", "plan", "yolo"];
+const PERMISSION_MODES = ["auto", "plan", "yolo"];
 const SANDBOX_MODES = ["off", "read-only", "workspace-write"];
 
 const PERM_MODE_CARDS: Array<{
@@ -60,18 +59,11 @@ const PERM_MODE_CARDS: Array<{
   tag?: string;
 }> = [
   {
-    value: "ask",
-    label: "询问",
-    tone: "blue",
-    icon: <Hand />,
-    desc: "执行工作区写入和命令前先提示",
-  },
-  {
     value: "auto",
     label: "自动",
     tone: "accent",
     icon: <Zap />,
-    desc: "自动批准读取和工作区写入；命令仍会询问",
+    desc: "自动批准读取、工作区写入与普通命令；敏感文件、凭据访问与破坏性命令仍会询问",
   },
   {
     value: "plan",
@@ -85,7 +77,7 @@ const PERM_MODE_CARDS: Array<{
     label: "YOLO",
     tone: "amber",
     icon: <Flame />,
-    desc: "除拒绝规则和受保护路径外，自动批准所有操作",
+    desc: "跳过常规文件和命令审批；拒绝规则、敏感路径与凭据访问仍受保护",
     tag: "谨慎",
   },
 ];
