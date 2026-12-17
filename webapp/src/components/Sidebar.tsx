@@ -24,7 +24,7 @@ import {
 import { call } from "../bridge";
 import { basename, cx, fileKind, relativeTime, shortPath } from "../lib/format";
 import type { Folder, SearchMatch, Session, SessionSearchHit, WorkspaceInfo, WorkspaceStatus } from "../types";
-import { Modal, toast, toastError, confirmAction, EmptyState, Kbd } from "./ui";
+import { Modal, toast, toastError, confirmAction, EmptyState } from "./ui";
 import { MoteOrb } from "./DraftHero";
 
 export type SidebarView = "sessions" | "search";
@@ -638,15 +638,6 @@ export function Sidebar(props: SidebarProps) {
           </div>
         </>
       )}
-
-      <div className="sidebar-foot">
-        <span className="sidebar-foot-path truncate" title={activeDir}>
-          {shortPath(activeDir)}
-        </span>
-        <span className="sidebar-foot-hint">
-          <Kbd>⌘K</Kbd>
-        </span>
-      </div>
 
       {menu && (
         <div className="session-menu" style={{ left: menu.x, top: menu.y }}>

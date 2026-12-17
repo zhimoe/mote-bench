@@ -334,19 +334,6 @@ body {
   color: var(--muted);
 }
 
-.sidebar-foot {
-  padding: 8px 12px;
-  border-top: 1px solid var(--border-faint);
-  font-size: 10.5px;
-  color: var(--faint);
-  background: transparent;
-}
-
-/* remove duplicate palette hint from sidebar footer */
-.sidebar-foot-hint {
-  display: none;
-}
-
 /* --------------------------------- topbar --------------------------------- */
 
 .topbar {

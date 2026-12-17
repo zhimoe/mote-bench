@@ -1440,6 +1440,7 @@ export default function App() {
 
   return (
     <div className={cx("app-shell", isMac && "is-mac")}>
+      <div className="app-body">
       <nav className="rail drag-region" aria-label="主导航">
         <div className="rail-drag" />
         <div className="rail-group no-drag">
@@ -1708,18 +1709,19 @@ export default function App() {
             />
           )}
         </div>
-
-        <StatusBar
-          workspaceName={activeFolder?.name || "无工作区"}
-          status={activeStatus}
-          runtime={activeRuntime}
-          modelLabel={currentModel?.model || ""}
-          mode={currentMode}
-          moteState={moteState}
-          onOpenChanges={() => openPanel("changes")}
-          onOpenSettings={() => openSettings("about")}
-        />
       </div>
+      </div>
+
+      <StatusBar
+        workspaceName={activeFolder?.name || "无工作区"}
+        workspaceDir={activeDir}
+        status={activeStatus}
+        runtime={activeRuntime}
+        usage={activeRuntime?.usage || activeRuntime?.streamingUsage}
+        moteState={moteState}
+        onOpenChanges={() => openPanel("changes")}
+        onOpenSettings={() => openSettings("about")}
+      />
 
       <CommandPalette
         open={paletteOpen}
