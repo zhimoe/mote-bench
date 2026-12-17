@@ -56,6 +56,7 @@ export interface DesktopApi {
   WorkspaceStatus(dir: string): Promise<T.WorkspaceStatus>;
   SetWorkspaceTrust(dir: string, trusted: boolean): Promise<void>;
   NewWorktreeTask(dir: string, name: string): Promise<T.Folder>;
+  NewWorktreeWithBase(dir: string, name: string, base: string): Promise<T.Folder>;
   RemoveWorktree(dir: string): Promise<void>;
 
   // runtime
@@ -117,6 +118,8 @@ export interface DesktopApi {
   SaveArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
   PickImages(dir: string): Promise<T.ImageAttachment[]>;
   FileToImageAttachment(path: string): Promise<T.ImageAttachment>;
+  PickAttachments(dir: string): Promise<T.PickedAttachment[]>;
+  FileToAttachment(path: string): Promise<T.PickedAttachment>;
 
   // providers & settings
   Providers(): Promise<T.ProvidersState>;
@@ -132,6 +135,9 @@ export interface DesktopApi {
   MCPState(dir: string): Promise<T.MCPState>;
   SaveMCPServer(srv: T.MCPServer): Promise<void>;
   DeleteMCPServer(name: string): Promise<void>;
+  MCPRefresh(dir: string): Promise<void>;
+  MCPLogin(dir: string, name: string): Promise<string>;
+  MCPLogout(dir: string, name: string): Promise<string>;
   SkillsLibrary(dir: string): Promise<T.SkillsLibrary>;
   SaveSkill(dir: string, scope: string, name: string, description: string, body: string): Promise<T.SkillRecord>;
   DeleteSkill(dir: string, scope: string, folderName: string): Promise<void>;
@@ -140,6 +146,12 @@ export interface DesktopApi {
   SaveWorkspaceRule(dir: string, name: string, text: string): Promise<void>;
   DeleteWorkspaceRule(dir: string, name: string): Promise<void>;
   CustomCommands(dir: string): Promise<T.CustomCommandView[]>;
+  SaveCustomCommand(dir: string, scope: string, name: string, description: string, body: string): Promise<T.CustomCommandView>;
+  DeleteCustomCommand(dir: string, scope: string, name: string): Promise<void>;
+  Memories(): Promise<T.Memory[]>;
+  SaveMemory(mem: T.Memory): Promise<T.Memory>;
+  DeleteMemory(id: string): Promise<void>;
+  SaveTextFile(defaultName: string, content: string): Promise<string>;
 
   // files, git, terminal, schedules, checkpoints, browser, audit
   Files(dir: string, path: string): Promise<T.Entry[]>;
@@ -161,6 +173,11 @@ export interface DesktopApi {
   Commit(dir: string, message: string): Promise<string>;
   CommitStaged(dir: string, message: string): Promise<string>;
   CreatePR(dir: string, title: string, body: string): Promise<string>;
+  GitFetch(dir: string): Promise<string>;
+  GitPull(dir: string): Promise<string>;
+  GitPush(dir: string): Promise<string>;
+  GitBranchChanges(dir: string): Promise<T.RangeChanges>;
+  GitPRStatus(dir: string): Promise<T.PRStatus>;
   GitHistory(dir: string): Promise<T.Repository>;
   CompareGit(dir: string, base: string, head: string): Promise<string>;
   SwitchBranch(dir: string, name: string, head: string, create: boolean): Promise<void>;

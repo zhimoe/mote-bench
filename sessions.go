@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"sort"
@@ -816,20 +817,147 @@ func (d *Desktop) PickUpload(ctx context.Context, dir, id string) (mote.Artifact
 	return d.UploadFile(ctx, dir, id, filepath.Base(paths[0]), base64Encode(raw))
 }
 
+// PickedAttachment is a generic file attachment selected by the user. Images
+// are passed to the model inline; text files are inlined into the prompt;
+// other files (including PDFs) are referenced by path.
+type PickedAttachment struct {
+	Name     string `json:"name"`
+	MIMEType string `json:"mimeType"`
+	Size     int    `json:"size"`
+	Path     string `json:"path,omitempty"`
+	Image    bool   `json:"image,omitempty"`
+	Data     string `json:"data,omitempty"`
+	Text     string `json:"text,omitempty"`
+}
+
+func (d *Desktop) readAttachment(path string) (PickedAttachment, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return PickedAttachment{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return PickedAttachment{}, errors.New("select a regular file")
+	}
+	if info.Size() > 12<<20 {
+		return PickedAttachment{}, fmt.Errorf("%s is larger than 12 MiB", filepath.Base(path))
+	}
+	out := PickedAttachment{Name: filepath.Base(path), Size: int(info.Size()), Path: path}
+	if mime, ok := imageMime(path); ok {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return PickedAttachment{}, err
+		}
+		if len(raw) > 8<<20 {
+			return PickedAttachment{}, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(path))
+		}
+		out.MIMEType = mime
+		out.Image = true
+		out.Data = base64Encode(raw)
+		return out, nil
+	}
+	if mime, ok := artifactBinaryMime(path); ok {
+		out.MIMEType = mime
+		return out, nil
+	}
+	out.MIMEType = "text/plain"
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json":
+		out.MIMEType = "application/json"
+	case ".md", ".markdown":
+		out.MIMEType = "text/markdown"
+	case ".html", ".htm":
+		out.MIMEType = "text/html"
+	case ".csv", ".tsv":
+		out.MIMEType = "text/csv"
+	case ".yaml", ".yml", ".xml", ".css", ".js", ".ts", ".py", ".go", ".rs", ".sh", ".sql":
+		out.MIMEType = "text/plain"
+	}
+	if raw, err := os.ReadFile(path); err == nil && len(raw) <= 128<<10 && utf8.Valid(raw) && !strings.ContainsRune(string(raw), 0) {
+		out.Text = string(raw)
+	}
+	return out, nil
+}
+
+// PickAttachments opens a native multi-file picker supporting images, PDFs,
+// and text/code files.
+func (d *Desktop) PickAttachments(ctx context.Context, dir string) ([]PickedAttachment, error) {
+	if dir != "" {
+		if _, err := d.folders.Get(dir); err != nil {
+			return nil, err
+		}
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: mygo.CallerWindow(ctx), Title: d.nativeLabel("添加附件", "Attach files"), ButtonLabel: d.nativeLabel("添加", "Attach"),
+		DefaultPath: dir, Multiple: true,
+	})
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	if len(paths) > 6 {
+		return nil, errors.New("at most 6 files can be attached")
+	}
+	out := make([]PickedAttachment, 0, len(paths))
+	for _, p := range paths {
+		item, err := d.readAttachment(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// FileToAttachment reads one dragged/dropped path as a generic attachment.
+func (d *Desktop) FileToAttachment(path string) (PickedAttachment, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return PickedAttachment{}, err
+	}
+	return d.readAttachment(abs)
+}
+
 type ArtifactPreview struct {
 	Name      string `json:"name"`
 	Text      string `json:"text"`
 	Binary    bool   `json:"binary"`
 	Truncated bool   `json:"truncated"`
 	Size      int    `json:"size"`
+	Kind      string `json:"kind"`
+	DataURL   string `json:"dataUrl,omitempty"`
 }
 
 func isTextName(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".md", ".txt", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml", ".xml", ".html", ".css", ".js", ".ts", ".py", ".go", ".sh":
+	case ".md", ".markdown", ".mdx", ".txt", ".csv", ".tsv", ".json", ".jsonl", ".log", ".yaml", ".yml", ".xml", ".html", ".htm", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".sql", ".toml", ".ini":
 		return true
 	}
 	return false
+}
+
+const artifactMediaLimit = 8 << 20
+
+func artifactBinaryMime(name string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png":
+		return "image/png", true
+	case ".jpg", ".jpeg":
+		return "image/jpeg", true
+	case ".gif":
+		return "image/gif", true
+	case ".webp":
+		return "image/webp", true
+	case ".bmp":
+		return "image/bmp", true
+	case ".svg":
+		return "image/svg+xml", true
+	case ".avif":
+		return "image/avif", true
+	case ".ico":
+		return "image/x-icon", true
+	case ".pdf":
+		return "application/pdf", true
+	}
+	return "", false
 }
 
 func (d *Desktop) ArtifactPreview(ctx context.Context, dir, id, artifactID string) (ArtifactPreview, error) {
@@ -837,13 +965,47 @@ func (d *Desktop) ArtifactPreview(ctx context.Context, dir, id, artifactID strin
 	if err != nil {
 		return ArtifactPreview{}, err
 	}
-	data, _, err := srv.Client().ArtifactBytes(ctx, id, artifactID)
+	data, disposition, err := srv.Client().ArtifactBytes(ctx, id, artifactID)
 	if err != nil {
 		return ArtifactPreview{}, err
 	}
-	out := ArtifactPreview{Size: len(data)}
+	name := ""
+	if _, params, perr := mime.ParseMediaType(disposition); perr == nil {
+		name = params["filename"]
+	}
+	if name == "" {
+		if items, aerr := srv.Client().Artifacts(ctx, id); aerr == nil {
+			for _, item := range items {
+				if item.ID == artifactID {
+					name = item.Name
+					break
+				}
+			}
+		}
+	}
+	out := ArtifactPreview{Size: len(data), Name: name}
+	ext := strings.ToLower(filepath.Ext(name))
+	if mime, ok := artifactBinaryMime(name); ok && len(data) <= artifactMediaLimit {
+		if ext == ".svg" {
+			out.Kind = "image"
+		} else if ext == ".pdf" {
+			out.Kind = "pdf"
+		} else {
+			out.Kind = "image"
+		}
+		out.DataURL = "data:" + mime + ";base64," + base64Encode(data)
+		return out, nil
+	}
+	if ext == ".html" || ext == ".htm" {
+		out.Kind = "html"
+	} else if ext == ".md" || ext == ".markdown" || ext == ".mdx" {
+		out.Kind = "markdown"
+	} else {
+		out.Kind = "text"
+	}
 	if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
 		out.Binary = true
+		out.Kind = "binary"
 		return out, nil
 	}
 	const limit = 64 << 10

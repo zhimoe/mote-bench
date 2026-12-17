@@ -9,6 +9,7 @@ import {
   Copy,
   FolderOpen,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
   Hint,
   IconButton,
   Markdown,
+  Modal,
   SearchInput,
   Spinner,
   confirmAction,
@@ -246,8 +248,19 @@ export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
   const [cmdsOpen, setCmdsOpen] = useLocalState<boolean>("mote.skills.commandsOpen", true);
+  const [cmdEditor, setCmdEditor] = useState<{ command: CustomCommandView | null } | null>(null);
 
   const seqRef = useRef(0);
+
+  const refreshCommands = useCallback(async () => {
+    try {
+      const list = await call("CustomCommands", dir);
+      setCommands(Array.isArray(list) ? list : []);
+      setCommandsError(null);
+    } catch (err) {
+      setCommandsError(errMessage(err, "无法加载自定义命令"));
+    }
+  }, [dir]);
 
   const loadAll = useCallback(async () => {
     const seq = ++seqRef.current;
@@ -604,7 +617,7 @@ export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
               {commands && commands.length > 0 && <span className="sp-label-count">{commands.length}</span>}
             </div>
             <div className="sp-card-desc">
-              通过 Markdown 文件定义、可使用 <code className="sp-code">/name</code> 调用的可复用提示词。此处只读。
+              通过 Markdown 文件定义、可使用 <code className="sp-code">/name</code> 调用的可复用提示词，支持新建、编辑与删除。
             </div>
           </div>
           <ChevronDown size={16} className={cx("skills-cmd-chevron", cmdsOpen && "open")} />
@@ -612,6 +625,12 @@ export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
 
         {cmdsOpen && (
           <div className="skills-cmd-body">
+            <div className="skills-cmd-toolbar">
+              <span className="skills-cmd-toolbar-hint">命令按作用域从用户与受信任工作区加载</span>
+              <Button size="sm" variant="soft" onClick={() => setCmdEditor({ command: null })}>
+                <Plus /> 新建命令
+              </Button>
+            </div>
             {commandsError ? (
               <Hint tone="warn">无法加载自定义命令：{commandsError}</Hint>
             ) : commands === null ? (
@@ -644,14 +663,154 @@ export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
             ) : (
               <div className="skills-cmd-list">
                 {commands.map((cmd) => (
-                  <CommandCard key={cmd.path || cmd.name} command={cmd} />
+                  <CommandCard
+                    key={cmd.path || cmd.name}
+                    command={cmd}
+                    onEdit={() => setCmdEditor({ command: cmd })}
+                    onDelete={async () => {
+                      const scope = cmd.scope || "user";
+                      const ok = await confirmAction({
+                        title: `删除命令 /${cmd.name}？`,
+                        message: `将删除 ${cmd.path}`,
+                        confirmLabel: "删除命令",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      try {
+                        await call("DeleteCustomCommand", dir, scope, cmd.name);
+                        toast(`已删除 /${cmd.name}`, "success");
+                        await refreshCommands();
+                      } catch (err) {
+                        toastError(err, "无法删除命令");
+                      }
+                    }}
+                  />
                 ))}
               </div>
             )}
           </div>
         )}
       </section>
+
+      {cmdEditor && (
+        <CommandEditor
+          key={cmdEditor.command?.path || "new-command"}
+          dir={dir}
+          command={cmdEditor.command}
+          workspaceTrusted={lib.workspaceTrusted}
+          onClose={() => setCmdEditor(null)}
+          onSaved={async () => {
+            setCmdEditor(null);
+            await refreshCommands();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function CommandEditor({
+  dir,
+  command,
+  workspaceTrusted,
+  onClose,
+  onSaved,
+}: {
+  dir: string;
+  command: CustomCommandView | null;
+  workspaceTrusted: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+}): JSX.Element {
+  const parsed = parseFrontmatter(command?.content || "");
+  const [scope, setScope] = useState(command?.scope === "workspace" ? "workspace" : "user");
+  const [name, setName] = useState(command?.name || "");
+  const [description, setDescription] = useState(command?.description || parsed.description || "");
+  const [body, setBody] = useState(parsed.body || "");
+  const [saving, setSaving] = useState(false);
+  const [touched, setTouched] = useState(false);
+
+  const nameOk = SLUG_RE.test(name.trim());
+  const bodyOk = body.trim().length > 0;
+  const canSave = nameOk && bodyOk && !saving && (scope !== "workspace" || workspaceTrusted);
+
+  const submit = async () => {
+    setTouched(true);
+    if (!canSave) return;
+    setSaving(true);
+    try {
+      const saved = await call("SaveCustomCommand", dir, scope, name.trim(), description.trim(), body);
+      toast(command ? `已更新 /${saved?.name || name.trim()}` : `已创建 /${saved?.name || name.trim()}`, "success");
+      await onSaved();
+    } catch (err) {
+      toastError(err, command ? "无法更新命令" : "无法创建命令");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={() => !saving && onClose()}
+      title={command ? `编辑命令 /${command.name}` : "新建自定义命令"}
+      subtitle="保存为 Markdown 文件并带有 name / description frontmatter，可立即在输入框通过 / 调用。"
+      icon={<Command size={16} />}
+      size="lg"
+      footer={
+        <>
+          <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
+            取消
+          </Button>
+          <Button type="button" variant="primary" disabled={!canSave} onClick={() => void submit()}>
+            {saving ? <Spinner /> : <Save />} {saving ? "保存中…" : command ? "保存更改" : "创建命令"}
+          </Button>
+        </>
+      }
+    >
+      <div className="sp-form">
+        <div className="sp-form-row">
+          <Field label="名称" error={touched && !nameOk ? "使用小写字母、数字和 . - _。" : undefined} hint="调用时写作 /名称">
+            <input
+              className="input input-mono"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="review"
+              spellCheck={false}
+              autoFocus={!command}
+              disabled={Boolean(command)}
+            />
+          </Field>
+          <Field label="作用域" hint={scope === "workspace" && !workspaceTrusted ? "请先信任此工作区。" : undefined}>
+            <select className="select" value={scope} onChange={(e) => setScope(e.target.value)} disabled={Boolean(command)}>
+              <option value="user">用户（~/.config/mote/commands）</option>
+              <option value="workspace">工作区（.mote/commands）</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="描述">
+          <input
+            className="input"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="简要说明此命令的用途"
+          />
+        </Field>
+        <Field
+          label="命令内容"
+          error={touched && !bodyOk ? "请输入命令内容。" : undefined}
+          hint="调用 /名称 时会作为提示词填入输入框，可继续追加内容后发送。"
+        >
+          <textarea
+            className="textarea input-mono"
+            rows={9}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={"审查当前未提交的更改，找出潜在缺陷、风险与缺失测试。\n不要修改任何文件。"}
+            spellCheck={false}
+          />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
@@ -1082,7 +1241,15 @@ function SkillCreateForm({
 
 /* ------------------------------------------------------- command cards */
 
-function CommandCard({ command }: { command: CustomCommandView }): JSX.Element {
+function CommandCard({
+  command,
+  onEdit,
+  onDelete,
+}: {
+  command: CustomCommandView;
+  onEdit?: () => void;
+  onDelete?: () => void | Promise<void>;
+}): JSX.Element {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const body = useMemo(() => stripFrontmatter(command.content || ""), [command.content]);
@@ -1112,6 +1279,16 @@ function CommandCard({ command }: { command: CustomCommandView }): JSX.Element {
           <Button type="button" variant="ghost" size="sm" onClick={() => void copy()}>
             {copied ? <Check /> : <Copy />} {copied ? "已复制" : "复制命令"}
           </Button>
+          {command.editable !== false && onEdit && (
+            <IconButton size="sm" label="编辑命令" onClick={onEdit}>
+              <Pencil />
+            </IconButton>
+          )}
+          {command.editable !== false && onDelete && (
+            <IconButton size="sm" label="删除命令" danger onClick={() => void onDelete()}>
+              <Trash2 />
+            </IconButton>
+          )}
           <IconButton
             size="sm"
             label={open ? "隐藏内容" : "预览内容"}

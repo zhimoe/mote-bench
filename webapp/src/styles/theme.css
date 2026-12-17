@@ -399,21 +399,6 @@ body {
   gap: 6px;
 }
 
-.topbar-branch {
-  height: 28px;
-  border-radius: 8px;
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 11.3px;
-}
-
-.topbar-branch:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-
 .topbar-tools {
   gap: 1px;
   padding: 2px;
@@ -1356,7 +1341,6 @@ body {
 
 .composer-tool-label,
 .settings-brand-name,
-.topbar-branch,
 .ws-name,
 .session-title,
 .tab-title,

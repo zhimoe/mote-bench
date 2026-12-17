@@ -59,6 +59,7 @@ export interface CommandPaletteProps {
   onSetTheme: (theme: ThemeMode) => void;
   onNewWorktree: () => void;
   onRefreshAll: () => void;
+  onReopenClosedTab?: () => void;
   /**
    * Optional: open a file picked from search results (e.g. in the Files panel).
    * When omitted, selecting a file copies an `@path` mention to the clipboard instead.
@@ -247,6 +248,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     onSetTheme,
     onNewWorktree,
     onRefreshAll,
+    onReopenClosedTab,
     onOpenFile,
   } = props;
 
@@ -380,6 +382,19 @@ export function CommandPalette(props: CommandPaletteProps) {
       keywords: ["new", "worktree", "git", "branch", "task", "isolate", "checkout"],
       run: () => onNewWorktree(),
     },
+    ...(onReopenClosedTab
+      ? [
+          {
+            id: "reopen-closed-tab",
+            title: "重新打开关闭的标签页",
+            subtitle: "恢复最近关闭的会话或草稿标签",
+            icon: <Plus />,
+            hint: isMac ? "⌘⇧T" : "Ctrl+Shift+T",
+            keywords: ["reopen", "closed", "tab", "undo", "restore", "恢复", "关闭"],
+            run: () => onReopenClosedTab(),
+          },
+        ]
+      : []),
     {
       id: "toggle-terminal",
       title: "切换终端",
@@ -421,6 +436,14 @@ export function CommandPalette(props: CommandPaletteProps) {
       icon: <BookOpen />,
       keywords: ["rules", "agents", "instructions", "global", "workspace", "guidelines", "memory"],
       run: () => onOpenSettings("rules"),
+    },
+    {
+      id: "memories",
+      title: "记忆",
+      subtitle: "跨会话保存的长期偏好与约定",
+      icon: <Sparkles />,
+      keywords: ["memories", "memory", "remember", "preferences", "记忆", "长期"],
+      run: () => onOpenSettings("memories"),
     },
     {
       id: "skills",

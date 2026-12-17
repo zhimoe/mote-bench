@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Activity,
   Blocks,
+  Brain,
   Clock,
   Cpu,
   Keyboard,
@@ -23,6 +24,7 @@ import { PermissionsTab } from "./settings/PermissionsTab";
 import { ShortcutsTab } from "./settings/ShortcutsTab";
 import { AboutTab } from "./settings/AboutTab";
 import { RulesPanel } from "./settings/RulesPanel";
+import { MemoriesPanel } from "./settings/MemoriesPanel";
 import { SkillsPanel } from "./settings/SkillsPanel";
 import { MCPPanel } from "./settings/MCPPanel";
 import { AutomationsPanel } from "./settings/AutomationsPanel";
@@ -33,6 +35,7 @@ export type SettingsTab =
   | "providers"
   | "permissions"
   | "rules"
+  | "memories"
   | "skills"
   | "mcp"
   | "automations"
@@ -51,6 +54,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "工作区",
     items: [
       { id: "rules", label: "规则", icon: <ScrollText /> },
+      { id: "memories", label: "记忆", icon: <Brain /> },
       { id: "skills", label: "技能", icon: <Sparkles /> },
       { id: "mcp", label: "MCP 服务器", icon: <Plug /> },
       { id: "automations", label: "自动化任务", icon: <Clock /> },
@@ -76,6 +80,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 
 const NAV_TITLE_ZH: Record<SettingsTab, string> = {
   rules: "规则",
+  memories: "记忆",
   skills: "技能",
   mcp: "MCP 服务器",
   automations: "自动化任务",
@@ -103,6 +108,10 @@ const TAB_META: Record<SettingsTab, { title: string; description: string }> = {
   rules: {
     title: "规则",
     description: "塑造智能体行为的全局规则与工作区规则。",
+  },
+  memories: {
+    title: "记忆",
+    description: "跨会话保存的长期偏好与约定，自动注入全局指令。",
   },
   skills: {
     title: "技能",
@@ -243,6 +252,8 @@ export function SettingsModal({
         return <AboutTab dir={dir} onDataChanged={onDataChanged} />;
       case "rules":
         return <RulesPanel dir={dir} />;
+      case "memories":
+        return <MemoriesPanel dir={dir} />;
       case "skills":
         return <SkillsPanel dir={dir} />;
       case "mcp":

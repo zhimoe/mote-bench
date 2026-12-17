@@ -27,6 +27,7 @@ function buildGroups(): ShortcutGroup[] {
         { label: "新建任务", keys: [M, "N"] },
         { label: "打开设置", keys: [M, ","] },
         { label: "关闭标签页", keys: [M, "W"] },
+        { label: "重新打开关闭的标签页", keys: [M, S, "T"] },
       ],
     },
     {
@@ -54,7 +55,8 @@ function buildGroups(): ShortcutGroup[] {
       title: "对话",
       icon: <MessageSquare />,
       items: [
-        { label: "发送消息", keys: [M, "Enter"] },
+        { label: "发送消息", keys: ["Enter"] },
+        { label: "换行", keys: [S, "Enter"] },
         { label: "停止轮次 / 关闭", keys: ["Esc"] },
       ],
     },

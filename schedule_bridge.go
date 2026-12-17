@@ -164,6 +164,7 @@ type bridgeScheduleRequest struct {
 	Prompt       *string         `json:"prompt"`
 	Cron         *string         `json:"cron"`
 	Model        *agent.ModelRef `json:"model"`
+	Skill        *string         `json:"skill"`
 	Enabled      *bool           `json:"enabled"`
 	ReuseSession *bool           `json:"reuseSession"`
 	SessionID    *string         `json:"sessionId"`
@@ -212,6 +213,9 @@ func (d *Desktop) handleBridgeSaveSchedule(w http.ResponseWriter, r *http.Reques
 	}
 	if request.Model != nil {
 		task.Model = *request.Model
+	}
+	if request.Skill != nil {
+		task.Skill = *request.Skill
 	}
 	if request.Enabled != nil {
 		task.Enabled = *request.Enabled

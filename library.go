@@ -16,6 +16,7 @@ import (
 
 	"github.com/zhimoe/mote-desk/internal/mote"
 	"github.com/zhimoe/mote-desk/internal/moteconfig"
+	"github.com/zhimoe/mote-desk/internal/process"
 )
 
 var skillNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -81,10 +82,11 @@ func (d *Desktop) RevealMoteConfig() error {
 
 type MCPServerView struct {
 	moteconfig.MCPServer
-	Connected   bool   `json:"connected"`
-	ToolCount   int    `json:"toolCount"`
-	StatusError string `json:"statusError,omitempty"`
-	InRuntime   bool   `json:"inRuntime"`
+	Connected    bool   `json:"connected"`
+	ToolCount    int    `json:"toolCount"`
+	StatusError  string `json:"statusError,omitempty"`
+	InRuntime    bool   `json:"inRuntime"`
+	AuthRequired bool   `json:"authRequired,omitempty"`
 }
 
 type MCPState struct {
@@ -127,12 +129,19 @@ func (d *Desktop) MCPState(ctx context.Context, dir string) (MCPState, error) {
 			state.Servers[i].Connected = st.Connected
 			state.Servers[i].ToolCount = st.ToolCount
 			state.Servers[i].StatusError = st.Error
+			state.Servers[i].AuthRequired = st.AuthRequired
+			if st.OAuth {
+				state.Servers[i].OAuth = true
+			}
 		}
 	}
 	return state, nil
 }
 
 func (d *Desktop) reloadActiveServers(ctx context.Context) {
+	if d.mote == nil {
+		return
+	}
 	for _, dir := range d.mote.ActiveWorkspaces() {
 		folder, err := d.folders.Get(dir)
 		if err != nil {
@@ -164,6 +173,53 @@ func (d *Desktop) DeleteMCPServer(ctx context.Context, name string) error {
 	d.record("", "", "mcp.delete", name, nil)
 	d.reloadActiveServers(ctx)
 	return nil
+}
+
+func (d *Desktop) mcpAuthCommand(ctx context.Context, dir, name, action string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("choose an MCP server")
+	}
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	info := d.mote.Locate(ctx)
+	if !info.Available || info.Path == "" {
+		return "", errors.New("Mote runtime is unavailable")
+	}
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	cmd := process.Command(runCtx, info.Path, "mcp", action, "--workspace", dir, name)
+	out, err := cmd.CombinedOutput()
+	msg := strings.TrimSpace(string(out))
+	if err != nil {
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", errors.New(msg)
+	}
+	d.record(dir, "", "mcp."+action, name, nil)
+	d.reloadActiveServers(ctx)
+	return msg, nil
+}
+
+// MCPRefresh reconnects active Mote servers so MCP state reloads.
+func (d *Desktop) MCPRefresh(ctx context.Context, dir string) error {
+	if _, err := d.folders.Get(dir); err != nil {
+		return err
+	}
+	d.reloadActiveServers(ctx)
+	return nil
+}
+
+// MCPLogin runs the Mote OAuth authorization flow for a remote MCP server.
+func (d *Desktop) MCPLogin(ctx context.Context, dir, name string) (string, error) {
+	return d.mcpAuthCommand(ctx, dir, name, "login")
+}
+
+// MCPLogout revokes stored OAuth credentials for a remote MCP server.
+func (d *Desktop) MCPLogout(ctx context.Context, dir, name string) (string, error) {
+	return d.mcpAuthCommand(ctx, dir, name, "logout")
 }
 
 // --- skills -----------------------------------------------------------------
@@ -472,6 +528,59 @@ func (d *Desktop) systemPromptFile() (string, error) {
 	return strings.TrimSpace(p), nil
 }
 
+const (
+	memoriesStartMarker = "<!-- mote-desk:memories:start -->"
+	memoriesEndMarker   = "<!-- mote-desk:memories:end -->"
+)
+
+func stripMemoriesBlock(text string) string {
+	start := strings.Index(text, memoriesStartMarker)
+	if start < 0 {
+		return text
+	}
+	end := strings.Index(text[start:], memoriesEndMarker)
+	if end < 0 {
+		return text
+	}
+	end = start + end + len(memoriesEndMarker)
+	rest := text[:start] + text[end:]
+	return strings.TrimRight(rest, "\n") + "\n"
+}
+
+func (d *Desktop) resolveGlobalRulesTarget() (string, error) {
+	defaultGlobal := filepath.Join(moteconfig.ConfigDir(), "AGENTS.md")
+	configured, err := d.systemPromptFile()
+	if err != nil {
+		return "", err
+	}
+	if configured == "" {
+		return defaultGlobal, nil
+	}
+	return expandHomePath(configured), nil
+}
+
+func (d *Desktop) ensureSystemPromptFile(target string) error {
+	raw, err := d.config.RawConfig()
+	if err != nil {
+		return err
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return err
+	}
+	agent, _ := parsed["agent"].(map[string]any)
+	if agent == nil {
+		agent = map[string]any{}
+	}
+	agent["system_prompt_file"] = target
+	parsed["agent"] = agent
+	encoded, err := json.MarshalIndent(parsed, "", "  ")
+	if err != nil {
+		return err
+	}
+	return d.config.SaveRawConfig(string(encoded) + "\n")
+}
+
 func (d *Desktop) RulesState(ctx context.Context, dir string) (RulesState, error) {
 	defaultGlobal := filepath.Join(moteconfig.ConfigDir(), "AGENTS.md")
 	configured, err := d.systemPromptFile()
@@ -489,7 +598,7 @@ func (d *Desktop) RulesState(ctx context.Context, dir string) (RulesState, error
 		state.UseCustomFile = filepath.Clean(expanded) != filepath.Clean(defaultGlobal)
 	}
 	if data, err := os.ReadFile(state.GlobalPath); err == nil {
-		state.GlobalContent = string(data)
+		state.GlobalContent = stripMemoriesBlock(string(data))
 	}
 	if dir != "" {
 		if folder, err := d.folders.Get(dir); err == nil {
@@ -515,44 +624,210 @@ func (d *Desktop) RulesState(ctx context.Context, dir string) (RulesState, error
 // SaveGlobalRules writes the user-wide rules file and wires Mote's
 // agent.system_prompt_file so every workspace inherits it.
 func (d *Desktop) SaveGlobalRules(ctx context.Context, text string) error {
-	configured, err := d.systemPromptFile()
+	target, err := d.resolveGlobalRulesTarget()
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(moteconfig.ConfigDir(), "AGENTS.md")
-	if configured != "" {
-		target = expandHomePath(configured)
+	base := strings.TrimRight(stripMemoriesBlock(text), "\n")
+	mems, merr := d.readMemories()
+	if merr != nil {
+		mems = nil
+	}
+	combined := base
+	if block := renderMemoriesBlock(mems); block != "" {
+		if combined != "" {
+			combined += "\n\n"
+		}
+		combined += block
+	}
+	if combined != "" {
+		combined += "\n"
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(target, []byte(text), 0o600); err != nil {
+	if err := writeFileAtomic(target, []byte(combined), 0o600); err != nil {
 		return err
 	}
-	raw, err := d.config.RawConfig()
-	if err != nil {
-		return err
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return err
-	}
-	agent, _ := parsed["agent"].(map[string]any)
-	if agent == nil {
-		agent = map[string]any{}
-	}
-	agent["system_prompt_file"] = target
-	parsed["agent"] = agent
-	encoded, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := d.config.SaveRawConfig(string(encoded) + "\n"); err != nil {
+	if err := d.ensureSystemPromptFile(target); err != nil {
 		return err
 	}
 	d.record("", "", "rules.global.save", "", nil)
 	// system_prompt_file lives in config.json and is read at process start;
 	// recycle workspace servers so the new global rules take effect.
+	if d.mote != nil {
+		d.mote.CloseAll()
+	}
+	return nil
+}
+
+// --- memories (managed memories injected into the global rules file) --------
+
+// Memory is one durable instruction that MoteDesk appends to the global rules
+// so every workspace inherits it.
+type Memory struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	Enabled   bool   `json:"enabled"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
+}
+
+func memoriesPath() string { return filepath.Join(moteconfig.ConfigDir(), "memories.json") }
+
+func (d *Desktop) readMemories() ([]Memory, error) {
+	raw, err := os.ReadFile(memoriesPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return []Memory{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return []Memory{}, nil
+	}
+	var list []Memory
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []Memory{}
+	}
+	return list, nil
+}
+
+func (d *Desktop) writeMemories(list []Memory) error {
+	if list == nil {
+		list = []Memory{}
+	}
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return writeFileAtomic(memoriesPath(), data, 0o600)
+}
+
+func renderMemoriesBlock(mems []Memory) string {
+	var lines []string
+	for _, m := range mems {
+		if !m.Enabled {
+			continue
+		}
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			continue
+		}
+		for _, line := range strings.Split(text, "\n") {
+			lines = append(lines, "- "+strings.TrimSpace(line))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return memoriesStartMarker + "\n## 长期记忆（MoteDesk）\n" + strings.Join(lines, "\n") + "\n" + memoriesEndMarker
+}
+
+func (d *Desktop) syncMemoriesToRules(list []Memory) error {
+	target, err := d.resolveGlobalRulesTarget()
+	if err != nil {
+		return err
+	}
+	base := ""
+	if data, err := os.ReadFile(target); err == nil {
+		base = strings.TrimRight(stripMemoriesBlock(string(data)), "\n")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	combined := base
+	if block := renderMemoriesBlock(list); block != "" {
+		if combined != "" {
+			combined += "\n\n"
+		}
+		combined += block
+	}
+	if combined != "" {
+		combined += "\n"
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(target, []byte(combined), 0o600); err != nil {
+		return err
+	}
+	return d.ensureSystemPromptFile(target)
+}
+
+// Memories lists all managed memories.
+func (d *Desktop) Memories() ([]Memory, error) {
+	return d.readMemories()
+}
+
+// SaveMemory creates or updates a memory and syncs it into global rules.
+func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
+	mem.Text = strings.TrimSpace(mem.Text)
+	if mem.Text == "" {
+		return Memory{}, errors.New("memory text is empty")
+	}
+	list, err := d.readMemories()
+	if err != nil {
+		return Memory{}, err
+	}
+	now := time.Now().UnixMilli()
+	if mem.ID == "" {
+		mem.ID = fmt.Sprintf("mem-%d", now)
+		mem.CreatedAt = now
+	}
+	mem.UpdatedAt = now
+	found := false
+	for i := range list {
+		if list[i].ID == mem.ID {
+			if list[i].CreatedAt != 0 {
+				mem.CreatedAt = list[i].CreatedAt
+			}
+			list[i] = mem
+			found = true
+			break
+		}
+	}
+	if !found {
+		list = append(list, mem)
+	}
+	if err := d.writeMemories(list); err != nil {
+		return Memory{}, err
+	}
+	if err := d.syncMemoriesToRules(list); err != nil {
+		return Memory{}, err
+	}
+	d.record("", "", "memory.save", mem.ID, nil)
+	if d.mote != nil {
+		d.mote.CloseAll()
+	}
+	return mem, nil
+}
+
+// DeleteMemory removes a memory by ID.
+func (d *Desktop) DeleteMemory(id string) error {
+	list, err := d.readMemories()
+	if err != nil {
+		return err
+	}
+	next := make([]Memory, 0, len(list))
+	for _, m := range list {
+		if m.ID != id {
+			next = append(next, m)
+		}
+	}
+	if len(next) == len(list) {
+		return errors.New("memory not found")
+	}
+	if err := d.writeMemories(next); err != nil {
+		return err
+	}
+	if err := d.syncMemoriesToRules(next); err != nil {
+		return err
+	}
+	d.record("", "", "memory.delete", id, nil)
 	if d.mote != nil {
 		d.mote.CloseAll()
 	}
@@ -633,42 +908,134 @@ type CustomCommandView struct {
 	Description string `json:"description"`
 	Content     string `json:"content"`
 	Path        string `json:"path"`
+	Scope       string `json:"scope,omitempty"`
+	Editable    bool   `json:"editable,omitempty"`
+}
+
+func (d *Desktop) commandRoot(dir, scope string) (string, error) {
+	switch scope {
+	case "user":
+		return filepath.Join(moteconfig.ConfigDir(), "commands"), nil
+	case "workspace":
+		folder, err := d.folders.Get(dir)
+		if err != nil {
+			return "", err
+		}
+		if !folder.Trusted {
+			return "", errors.New("trust this workspace before editing project commands")
+		}
+		return filepath.Join(folder.Directory, ".mote", "commands"), nil
+	default:
+		return "", errors.New("commands can only be saved in the user or workspace scope")
+	}
+}
+
+func scanCommandsDir(root, scope string) []CustomCommandView {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	out := make([]CustomCommandView, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
+			continue
+		}
+		path := filepath.Join(root, e.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		content := string(data)
+		name, desc := skillNameFromContent(content, strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
+		out = append(out, CustomCommandView{Name: name, Description: desc, Content: content, Path: path, Scope: scope, Editable: true})
+	}
+	return out
 }
 
 func (d *Desktop) CustomCommands(ctx context.Context, dir string) ([]CustomCommandView, error) {
 	out := []CustomCommandView{}
 	roots := []string{filepath.Join(moteconfig.ConfigDir(), "commands")}
+	scopes := []string{"user"}
 	if dir != "" {
 		if folder, err := d.folders.Get(dir); err == nil && folder.Trusted {
 			roots = append(roots, filepath.Join(folder.Directory, ".mote", "commands"))
+			scopes = append(scopes, "workspace")
 		}
 	}
 	seen := map[string]bool{}
-	for _, root := range roots {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
+	for i, root := range roots {
+		for _, cmd := range scanCommandsDir(root, scopes[i]) {
+			if seen[cmd.Name] {
 				continue
 			}
-			path := filepath.Join(root, e.Name())
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			content := string(data)
-			name, desc := skillNameFromContent(content, strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			out = append(out, CustomCommandView{Name: name, Description: desc, Content: content, Path: path})
+			seen[cmd.Name] = true
+			out = append(out, cmd)
 		}
 	}
 	slices.SortFunc(out, func(a, b CustomCommandView) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// SaveCustomCommand creates or updates a markdown slash command.
+func (d *Desktop) SaveCustomCommand(ctx context.Context, dir, scope, name, description, body string) (CustomCommandView, error) {
+	name = strings.TrimSpace(name)
+	if !validSkillDirName(name) {
+		return CustomCommandView{}, errors.New("command name must use lowercase letters, numbers, dots, dashes or underscores")
+	}
+	root, err := d.commandRoot(dir, scope)
+	if err != nil {
+		return CustomCommandView{}, err
+	}
+	fileName := name + ".md"
+	for _, existing := range scanCommandsDir(root, scope) {
+		if existing.Name == name {
+			fileName = filepath.Base(existing.Path)
+			break
+		}
+	}
+	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	front := "---\nname: " + yamlQuote(name) + "\ndescription: " + yamlQuote(description) + "\n---\n\n" + body + "\n"
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return CustomCommandView{}, err
+	}
+	path := filepath.Join(root, fileName)
+	if err := writeFileAtomic(path, []byte(front), 0o600); err != nil {
+		return CustomCommandView{}, err
+	}
+	d.record(dir, "", "command.save", scope+"/"+name, nil)
+	d.reloadActiveServers(ctx)
+	return CustomCommandView{Name: name, Description: strings.TrimSpace(description), Content: front, Path: path, Scope: scope, Editable: true}, nil
+}
+
+// DeleteCustomCommand removes a markdown slash command.
+func (d *Desktop) DeleteCustomCommand(ctx context.Context, dir, scope, name string) error {
+	if !validSkillDirName(name) {
+		return errors.New("invalid command name")
+	}
+	root, err := d.commandRoot(dir, scope)
+	if err != nil {
+		return err
+	}
+	target := ""
+	for _, existing := range scanCommandsDir(root, scope) {
+		if existing.Name == name || strings.TrimSuffix(filepath.Base(existing.Path), filepath.Ext(existing.Path)) == name {
+			target = existing.Path
+			break
+		}
+	}
+	if target == "" {
+		target = filepath.Join(root, name+".md")
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return errors.New("invalid command path")
+	}
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	d.record(dir, "", "command.delete", scope+"/"+name, nil)
+	d.reloadActiveServers(ctx)
+	return nil
 }
 
 // skillDirRoots lists all skill directories Mote scans (for display in the UI).

@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   GitBranch,
   GitCommit,
@@ -13,13 +16,28 @@ import {
   GitPullRequest,
   History,
   Layers,
+  MessageSquare,
   Minus,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
+  Upload,
+  X,
+  XCircle,
 } from "lucide-react";
 import { call } from "../../bridge";
-import type { ChangeSet, Diff, FileDiff, Hunk, Repository, Session, SessionState } from "../../types";
+import type {
+  ChangeSet,
+  Diff,
+  FileDiff,
+  Hunk,
+  PRStatus,
+  RangeChanges,
+  Repository,
+  Session,
+  SessionState,
+} from "../../types";
 import {
   Button,
   EmptyState,
@@ -35,7 +53,7 @@ import {
   useClickOutside,
 } from "../ui";
 import { basename, cx, dirname, relativeTime } from "../../lib/format";
-import DiffView from "./DiffView";
+import DiffView, { type DiffComment, type DiffCommentTarget } from "./DiffView";
 import {
   DiffStat,
   PanelLoading,
@@ -52,9 +70,11 @@ export interface ChangesPanelProps {
   sessionState: SessionState | null;
   busy: boolean;
   onChanged?: () => void;
+  onInjectText?: (text: string) => void;
 }
 
 type ChangesView = "tree" | "session";
+type GitRange = "uncommitted" | "branch" | "last";
 
 function sessionKeyOf(f: FileDiff): string {
   return `${f.snapshot_id || ""}|${f.message_id || ""}|${f.path}`;
@@ -65,7 +85,7 @@ function hunkTitle(patch: string): string {
   return line || "更改块";
 }
 
-export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: ChangesPanelProps): JSX.Element {
+export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onInjectText }: ChangesPanelProps): JSX.Element {
   const sessionId = session?.id || "";
   const isBusy = busy || !!sessionState?.busy;
 
@@ -87,6 +107,16 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
 
   const [commitMsg, setCommitMsg] = useState("");
   const [committing, setCommitting] = useState<"staged" | "all" | null>(null);
+
+  const [range, setRange] = useState<GitRange>("uncommitted");
+  const [branchRange, setBranchRange] = useState<RangeChanges | null>(null);
+  const [branchLoading, setBranchLoading] = useState(false);
+  const [branchRangeError, setBranchRangeError] = useState<string | null>(null);
+  const [prStatus, setPrStatus] = useState<PRStatus | null>(null);
+  const [prLoading, setPrLoading] = useState(false);
+  const [syncing, setSyncing] = useState<"fetch" | "pull" | "push" | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [reviewComments, setReviewComments] = useState<DiffComment[]>([]);
 
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchBusy, setBranchBusy] = useState<string | null>(null);
@@ -167,6 +197,12 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
     setBranchOpen(false);
     setBranchError(null);
     setNewBranch("");
+    setRange("uncommitted");
+    setBranchRange(null);
+    setBranchRangeError(null);
+    setPrStatus(null);
+    setSearchQuery("");
+    setReviewComments([]);
     setHistoryOpen(false);
     setError(null);
     setLoading(true);
@@ -187,11 +223,33 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
   const gitChanges: Diff[] = changeSet?.changes || [];
   const sessionChanges: FileDiff[] = changeSet?.sessionChanges || [];
   const isGit = !!changeSet?.git;
-  const selected = selectedFile ? gitChanges.find((c) => c.file === selectedFile) || null : null;
+  const lastTurnDiffs: Diff[] = (() => {
+    if (!sessionChanges.length) return [];
+    const latestMsg = [...sessionChanges].reverse().find((f) => f.message_id)?.message_id || "";
+    const scoped = latestMsg ? sessionChanges.filter((f) => f.message_id === latestMsg) : sessionChanges;
+    return scoped.map((f) => ({
+      file: f.path,
+      status: f.status,
+      additions: f.additions || 0,
+      deletions: f.deletions || 0,
+      patch: f.patch || "",
+      untracked: false,
+    }));
+  })();
+  const activeGitList: Diff[] =
+    range === "branch" ? branchRange?.changes || [] : range === "last" ? lastTurnDiffs : gitChanges;
+  const queryLower = searchQuery.trim().toLowerCase();
+  const visibleGitList: Diff[] = queryLower
+    ? activeGitList.filter(
+        (c) => c.file.toLowerCase().includes(queryLower) || (c.patch || "").toLowerCase().includes(queryLower),
+      )
+    : activeGitList;
+  const selected = selectedFile ? activeGitList.find((c) => c.file === selectedFile) || null : null;
   const selectedMeta = selected ? changeStatusMeta(selected.status) : null;
-  const selectedUntracked = selected
-    ? !!selected.untracked || normalizeChangeStatus(selected.status) === "untracked"
-    : false;
+  const selectedUntracked =
+    range === "uncommitted" && selected
+      ? !!selected.untracked || normalizeChangeStatus(selected.status) === "untracked"
+      : false;
   const selectedSession = selectedSessionKey
     ? sessionChanges.find((f) => sessionKeyOf(f) === selectedSessionKey) || null
     : null;
@@ -210,7 +268,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
   useEffect(() => {
     setHunks(null);
     setHunkBusy(null);
-    if (!selectedPath || !isGit || selectedUntracked || !changeSet) {
+    if (!selectedPath || !isGit || range !== "uncommitted" || selectedUntracked || !changeSet) {
       setHunksLoading(false);
       return;
     }
@@ -230,7 +288,123 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dir, selectedPath, isGit, selectedUntracked, changeRev]);
+  }, [dir, selectedPath, isGit, range, selectedUntracked, changeRev]);
+
+  const loadPR = useCallback(async () => {
+    if (!dir) return;
+    setPrLoading(true);
+    try {
+      const st = await call("GitPRStatus", dir);
+      setPrStatus(st || null);
+    } catch {
+      setPrStatus(null);
+    } finally {
+      setPrLoading(false);
+    }
+  }, [dir]);
+
+  useEffect(() => {
+    if (!isGit) {
+      setPrStatus(null);
+      return;
+    }
+    void loadPR();
+  }, [isGit, dir, changeRev, loadPR]);
+
+  useEffect(() => {
+    if (!isGit || range !== "branch") {
+      setBranchLoading(false);
+      return;
+    }
+    let alive = true;
+    setBranchLoading(true);
+    setBranchRangeError(null);
+    call("GitBranchChanges", dir)
+      .then((res) => {
+        if (alive) setBranchRange(res || null);
+      })
+      .catch((e) => {
+        if (alive) {
+          setBranchRange(null);
+          setBranchRangeError(errText(e, "无法计算分支差异"));
+        }
+      })
+      .finally(() => {
+        if (alive) setBranchLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [dir, isGit, range, changeRev]);
+
+  useEffect(() => {
+    if (view !== "tree") return;
+    if (activeGitList.length === 0) {
+      if (selectedFile) setSelectedFile(null);
+      return;
+    }
+    if (!selectedFile || !activeGitList.some((c) => c.file === selectedFile)) {
+      setSelectedFile(activeGitList[0].file);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, range, changeRev, branchRange, gitChanges, sessionChanges]);
+
+  const doGitSync = async (action: "fetch" | "pull" | "push") => {
+    if (syncing) return;
+    setSyncing(action);
+    try {
+      const fn = action === "fetch" ? "GitFetch" : action === "pull" ? "GitPull" : "GitPush";
+      await call(fn as "GitFetch" | "GitPull" | "GitPush", dir);
+      toast(action === "fetch" ? "已获取远程更新" : action === "pull" ? "已拉取远程更改" : "已推送本地提交", "success");
+      await load("silent");
+      await loadPR();
+      onChanged?.();
+    } catch (e) {
+      toastError(e, action === "fetch" ? "获取失败" : action === "pull" ? "拉取失败" : "推送失败");
+    } finally {
+      setSyncing(null);
+    }
+  };
+
+  const addReviewComment = (target: DiffCommentTarget, text: string) => {
+    if (!selected) return;
+    setReviewComments((prev) => [
+      ...prev,
+      {
+        id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        file: selected.file,
+        line: target.line,
+        side: target.side,
+        code: target.code,
+        text,
+      },
+    ]);
+  };
+
+  const sendReviewComments = () => {
+    if (!reviewComments.length || !onInjectText) return;
+    const lines = reviewComments.map((c) => {
+      const kind = c.side === "add" ? "新增" : c.side === "del" ? "删除" : "上下文";
+      const snippet = c.code.trim().length > 140 ? c.code.trim().slice(0, 140) + "…" : c.code.trim();
+      return `- \`${c.file}:${c.line}\`（${kind}行）\`${snippet}\`：${c.text}`;
+    });
+    onInjectText(`请处理以下代码审查意见：\n${lines.join("\n")}`);
+    setReviewComments([]);
+    toast("审查意见已添加到对话输入框", "success", 2200);
+  };
+
+  const prCheckSummary = (st: PRStatus) => {
+    let ok = 0;
+    let fail = 0;
+    let pending = 0;
+    for (const c of st.checks || []) {
+      const v = `${c.conclusion || ""} ${c.status || ""}`.toLowerCase();
+      if (/(failure|failed|timed_out|cancelled|action_required|error)/.test(v)) fail++;
+      else if (/(success|neutral|skipped|passing)/.test(v)) ok++;
+      else pending++;
+    }
+    return { ok, fail, pending };
+  };
 
   /* -------------------------------------------------------------- file ops */
 
@@ -529,11 +703,111 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
               </div>
 
               <div className="chg-branch-stats">
+                {isGit && (
+                  <span
+                    className="chg-sync-counts mono"
+                    title={repo?.upstream ? `相对 ${repo.upstream}` : "当前分支尚未设置上游"}
+                  >
+                    <span className={cx((repo?.ahead || 0) > 0 && "has-ahead")} title="领先上游提交数">
+                      <ArrowUp size={11} />
+                      {repo?.ahead || 0}
+                    </span>
+                    <span className={cx((repo?.behind || 0) > 0 && "has-behind")} title="落后上游提交数">
+                      <ArrowDown size={11} />
+                      {repo?.behind || 0}
+                    </span>
+                  </span>
+                )}
                 <DiffStat additions={totalAdd} deletions={totalDel} />
                 <span className="rp-chip">
                   {gitChanges.length} 个文件
                 </span>
               </div>
+            </div>
+          )}
+
+          {isGit && (
+            <div className="chg-sync-row">
+              <div className="chg-sync-actions">
+                <Button size="sm" variant="ghost" disabled={!!syncing} title="获取远程引用（git fetch）" onClick={() => void doGitSync("fetch")}>
+                  {syncing === "fetch" ? <Spinner /> : <Download size={13} />}
+                  获取
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!!syncing}
+                  title={repo?.upstream ? `拉取 ${repo.upstream}（fast-forward）` : "当前分支没有上游，无法拉取"}
+                  onClick={() => void doGitSync("pull")}
+                >
+                  {syncing === "pull" ? <Spinner /> : <ArrowDown size={13} />}
+                  拉取
+                </Button>
+                <Button
+                  size="sm"
+                  variant="soft"
+                  disabled={!!syncing}
+                  title={repo?.upstream ? `推送到 ${repo.upstream}` : "首次推送将设置 origin 上游"}
+                  onClick={() => void doGitSync("push")}
+                >
+                  {syncing === "push" ? <Spinner /> : <Upload size={13} />}
+                  推送
+                </Button>
+                {(repo?.behind || 0) > 0 && <span className="chg-sync-hint">落后远程 {repo?.behind} 个提交</span>}
+                {(repo?.ahead || 0) > 0 && <span className="chg-sync-hint">领先远程 {repo?.ahead} 个提交</span>}
+              </div>
+              {(prStatus?.available || prLoading) && (
+                <div className="chg-pr-status">
+                  {prLoading && !prStatus ? (
+                    <Spinner />
+                  ) : prStatus?.available ? (
+                    <>
+                      <button
+                        type="button"
+                        className="chg-pr-link"
+                        title={prStatus.title || "打开拉取请求"}
+                        onClick={() => prStatus.url && void call("OpenLink", prStatus.url).catch((e) => toastError(e))}
+                      >
+                        <GitPullRequest size={13} />
+                        <span className="mono">#{prStatus.number}</span>
+                        <span className={cx("chg-pr-state", `state-${(prStatus.state || "").toLowerCase()}`)}>
+                          {prStatus.state === "OPEN" ? "开放" : prStatus.state === "MERGED" ? "已合并" : prStatus.state === "CLOSED" ? "已关闭" : prStatus.state}
+                        </span>
+                      </button>
+                      {(() => {
+                        const sum = prCheckSummary(prStatus);
+                        return (
+                          <span className="chg-pr-checks" title={`检查通过 ${sum.ok} · 失败 ${sum.fail} · 等待 ${sum.pending}`}>
+                            {sum.fail > 0 && (
+                              <span className="is-fail">
+                                <XCircle size={12} /> {sum.fail}
+                              </span>
+                            )}
+                            {sum.pending > 0 && (
+                              <span className="is-pending">
+                                <Spinner /> {sum.pending}
+                              </span>
+                            )}
+                            {sum.ok > 0 && (
+                              <span className="is-ok">
+                                <CheckCircle2 size={12} /> {sum.ok}
+                              </span>
+                            )}
+                            {prStatus.mergeStateStatus && (
+                              <span className="chg-pr-merge">{prStatus.mergeStateStatus}</span>
+                            )}
+                          </span>
+                        );
+                      })()}
+                    </>
+                  ) : null}
+                </div>
+              )}
+              {prStatus?.error && !prStatus.available && (
+                <span className="chg-pr-unavailable" title={prStatus.error}>
+                  未检测到 PR（{prStatus.error}）
+                </span>
+              )}
             </div>
           )}
 
@@ -564,8 +838,60 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
               </div>
             ) : (
               <>
+                <div className="chg-range-row">
+                  <div className="chg-range-tabs" role="tablist" aria-label="差异范围">
+                    {(
+                      [
+                        ["uncommitted", "未提交", gitChanges.length],
+                        ["branch", "分支", branchRange?.changes?.length || 0],
+                        ["last", "最后回合", lastTurnDiffs.length],
+                      ] as Array<[GitRange, string, number]>
+                    ).map(([key, label, count]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={range === key}
+                        className={cx("chg-range-tab", range === key && "active")}
+                        onClick={() => setRange(key)}
+                      >
+                        {label}
+                        {count > 0 && <span className="chg-range-count">{count}</span>}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="chg-range-search">
+                    <Search size={12} />
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="搜索文件或 Diff…"
+                      spellCheck={false}
+                    />
+                    {searchQuery && (
+                      <button type="button" aria-label="清除搜索" onClick={() => setSearchQuery("")}>
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {range === "branch" && branchRange?.base && (
+                  <div className="chg-range-note">相对 <code className="mono">{branchRange.base}</code> 的全部分支改动（含未提交）</div>
+                )}
+                {range === "branch" && branchRangeError && <Hint tone="warn">{branchRangeError}</Hint>}
+                {range === "last" && lastTurnDiffs.length === 0 && (
+                  <div className="chg-range-note">当前会话尚无文件快照差异。</div>
+                )}
+                {branchLoading ? (
+                  <div className="chg-hunks-loading">
+                    <Spinner />
+                    <span>正在计算分支差异…</span>
+                  </div>
+                ) : visibleGitList.length === 0 && activeGitList.length > 0 ? (
+                  <div className="chg-range-note">没有匹配“{searchQuery.trim()}”的更改。</div>
+                ) : (
                 <div className="chg-list" role="listbox" aria-label="已更改文件">
-                  {gitChanges.map((c) => {
+                  {visibleGitList.map((c) => {
                     const meta = changeStatusMeta(c.status);
                     const untracked = !!c.untracked || meta.key === "untracked";
                     const isSel = c.file === selectedFile;
@@ -594,6 +920,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                           {folder && <span className="chg-row-dir">{folder}</span>}
                         </span>
                         <DiffStat additions={c.additions} deletions={c.deletions} />
+                        {range === "uncommitted" && (
                         <div className="chg-row-actions" onClick={(e) => e.stopPropagation()}>
                           <IconButton
                             size="sm"
@@ -621,10 +948,12 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                             {fileBusy === `revert:${c.file}` ? <Spinner /> : <RotateCcw size={13} />}
                           </IconButton>
                         </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
+                )}
 
                 {selected && selectedMeta && (
                   <div className="chg-detail">
@@ -638,7 +967,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                       <DiffStat additions={selected.additions} deletions={selected.deletions} />
                     </div>
 
-                    {selectedUntracked && (
+                    {selectedUntracked && range === "uncommitted" && (
                       <div className="chg-untracked">
                         <Hint tone="accent">
                           未跟踪文件 — 暂存后即可包含在下次提交中。
@@ -657,11 +986,30 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                       </div>
                     )}
 
+                    {reviewComments.length > 0 && (
+                      <div className="chg-review-bar">
+                        <div className="chg-review-info">
+                          <MessageSquare size={13} />
+                          <span>审查意见 {reviewComments.length} 条</span>
+                        </div>
+                        <div className="chg-review-actions">
+                          <Button size="sm" variant="ghost" onClick={() => setReviewComments([])}>
+                            清空
+                          </Button>
+                          <Button size="sm" variant="primary" disabled={!onInjectText} onClick={sendReviewComments}>
+                            发送到对话
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     <DiffView
                       patch={selected.patch || ""}
                       file={selected.file}
                       className="chg-diff-view"
                       showFileHeader={false}
+                      searchQuery={searchQuery}
+                      comments={reviewComments.filter((c) => c.file === selected.file)}
+                      onAddComment={addReviewComment}
                     />
 
                     {hunksLoading && (
@@ -671,7 +1019,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                       </div>
                     )}
 
-                    {hunks && hunks.length > 0 && (
+                    {range === "uncommitted" && hunks && hunks.length > 0 && (
                       <div className="chg-hunks">
                         <div className="chg-hunks-head">
                           <span className="chg-hunks-title">更改块</span>
@@ -759,7 +1107,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
             )}
           </div>
 
-          {isGit && gitChanges.length > 0 && (
+          {isGit && range === "uncommitted" && gitChanges.length > 0 && (
             <div className="chg-commit">
               <textarea
                 className="textarea chg-commit-input"

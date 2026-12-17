@@ -220,6 +220,7 @@ export function CodeEditor({
   theme,
   onChange,
   onSave,
+  onSelectionChange,
 }: {
   value: string;
   fileName: string;
@@ -227,12 +228,14 @@ export function CodeEditor({
   theme: "dark" | "light";
   onChange?: (value: string) => void;
   onSave?: () => void;
+  onSelectionChange?: (selection: { text: string; fromLine: number; toLine: number } | null) => void;
 }): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const valueRef = useRef(value);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
+  const onSelectionRef = useRef(onSelectionChange);
   const applyingExternalRef = useRef(false);
 
   const languageCompartment = useRef(new Compartment()).current;
@@ -242,6 +245,7 @@ export function CodeEditor({
   valueRef.current = value;
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
+  onSelectionRef.current = onSelectionChange;
 
   const readOnlyExtensions = (ro: boolean): Extension => [
     EditorState.readOnly.of(ro),
@@ -275,6 +279,17 @@ export function CodeEditor({
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !applyingExternalRef.current) {
             onChangeRef.current?.(update.state.doc.toString());
+          }
+          if (update.selectionSet || update.docChanged) {
+            const sel = update.state.selection.main;
+            if (sel.empty) {
+              onSelectionRef.current?.(null);
+            } else {
+              const text = update.state.sliceDoc(sel.from, sel.to);
+              const fromLine = update.state.doc.lineAt(sel.from).number;
+              const toLine = update.state.doc.lineAt(sel.to).number;
+              onSelectionRef.current?.({ text, fromLine, toLine });
+            }
           }
         }),
       ],

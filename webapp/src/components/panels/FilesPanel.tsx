@@ -19,6 +19,7 @@ import {
   Folder,
   FolderOpen,
   FolderTree,
+  MessageSquare,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -56,6 +57,7 @@ export interface FilesPanelProps {
   dir: string;
   session?: Session | null;
   onChanged?: () => void;
+  onInjectText?: (text: string) => void;
 }
 
 interface EditorTab {
@@ -234,7 +236,7 @@ function FileGlyph({
   return <Icon size={size} className={cx("files-ico", cls)} />;
 }
 
-export function FilesPanel({ dir, session: _session, onChanged }: FilesPanelProps): JSX.Element {
+export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: FilesPanelProps): JSX.Element {
   const theme = useResolvedTheme();
 
   const [tree, setTree] = useState<Record<string, Entry[]>>({});
@@ -248,6 +250,7 @@ export function FilesPanel({ dir, session: _session, onChanged }: FilesPanelProp
   const [creating, setCreating] = useState<CreatingState | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [busyNode, setBusyNode] = useState<string | null>(null);
+  const [editorSelection, setEditorSelection] = useState<{ text: string; fromLine: number; toLine: number } | null>(null);
 
   const tabsRef = useRef<EditorTab[]>([]);
   const activePathRef = useRef<string | null>(null);
@@ -669,6 +672,21 @@ export function FilesPanel({ dir, session: _session, onChanged }: FilesPanelProp
 
   /* ----------------------------------------------------------------- render */
 
+  useEffect(() => {
+    setEditorSelection(null);
+  }, [activePath]);
+
+  const quoteSelection = () => {
+    if (!activeTab || !editorSelection?.text.trim() || !onInjectText) return;
+    const snippet = editorSelection.text.length > 4000 ? editorSelection.text.slice(0, 4000) + "…" : editorSelection.text;
+    const loc =
+      editorSelection.fromLine === editorSelection.toLine
+        ? `第 ${editorSelection.fromLine} 行`
+        : `第 ${editorSelection.fromLine}-${editorSelection.toLine} 行`;
+    onInjectText(`引用 \`${activeTab.path}\` ${loc}：\n\`\`\`\n${snippet}\n\`\`\``);
+    toast("选中内容已添加到对话输入框", "success", 1800);
+  };
+
   const activeTab = activePath ? tabs.find((t) => t.path === activePath) || null : null;
   const dirtyPaths = new Set<string>();
   for (const t of tabs) if (tabIsDirty(t)) dirtyPaths.add(t.path);
@@ -1064,6 +1082,18 @@ export function FilesPanel({ dir, session: _session, onChanged }: FilesPanelProp
               {activeTab.partial && <span className="badge badge-amber">只读</span>}
               <span className="spacer" />
               <div className="files-toolbar-actions">
+                {!showTable && onInjectText && editorSelection?.text.trim() && (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    className="files-quote-btn"
+                    title={`引用选中内容（${editorSelection.fromLine === editorSelection.toLine ? `第 ${editorSelection.fromLine} 行` : `第 ${editorSelection.fromLine}-${editorSelection.toLine} 行`}）`}
+                    onClick={quoteSelection}
+                  >
+                    <MessageSquare size={13} />
+                    引用到对话
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="soft"
@@ -1169,6 +1199,7 @@ export function FilesPanel({ dir, session: _session, onChanged }: FilesPanelProp
                     )
                   }
                   onSave={() => void saveTab(activeTab.path)}
+                  onSelectionChange={setEditorSelection}
                 />
               </div>
             )}

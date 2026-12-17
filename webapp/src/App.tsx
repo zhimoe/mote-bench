@@ -42,11 +42,13 @@ import type {
   Message,
   ModelsReport,
   OpenTab,
+  PlanItem,
   PromptRequest,
   ProvidersState,
   RuntimeSettings,
   Session,
   SessionState,
+  UsageReport,
   WatchEvent,
   WorkspaceInfo,
   WorkspaceStatus,
@@ -71,6 +73,8 @@ interface DraftConfig {
   model?: { provider: string; id: string };
   effort?: string;
   mode?: string;
+  env?: "local" | "worktree";
+  baseBranch?: string;
 }
 
 function usePersisted<T>(key: string, initial: T) {
@@ -184,6 +188,9 @@ export default function App() {
   const [worktreeBusy, setWorktreeBusy] = useState(false);
   const [welcomePrefill, setWelcomePrefill] = useState("");
   const [welcomePrefillNonce, setWelcomePrefillNonce] = useState(0);
+  const [workspaceMenuNonce, setWorkspaceMenuNonce] = useState(0);
+  const [composerInject, setComposerInject] = useState<{ text: string; nonce: number }>({ text: "", nonce: 0 });
+  const [activeSessionUsage, setActiveSessionUsage] = useState<UsageReport | null>(null);
 
   /* ---------------------------------- data --------------------------------- */
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
@@ -193,6 +200,9 @@ export default function App() {
   const [activeDir, setActiveDir, activeDirRef] = usePersisted<string>("mote.activeDir", "");
   const [tabs, setTabs, tabsRef] = usePersisted<OpenTab[]>("mote.tabs", []);
   const [activeKey, setActiveKey, activeKeyRef] = usePersisted<string>("mote.activeKey", "");
+  const [closedTabs, setClosedTabs, closedTabsRef] = usePersisted<OpenTab[]>("mote.closedTabs", []);
+  const [pinnedKeys, setPinnedKeys] = usePersisted<string[]>("mote.pinnedSessions", []);
+  const [archivedKeys, setArchivedKeys] = usePersisted<string[]>("mote.archivedSessions", []);
 
   const [sessionsByDir, setSessionsByDir] = useState<Record<string, Session[]>>({});
   const sessionsByDirRef = useRef(sessionsByDir);
@@ -380,7 +390,12 @@ export default function App() {
 
   const removeWorkspace = useCallback(
     async (dir: string) => {
-      await call("RemoveWorkspace", dir);
+      const folder = workspacesRef.current.find((w) => sameDir(w.directory, dir));
+      if (folder?.worktreeOf) {
+        await call("RemoveWorktree", dir);
+      } else {
+        await call("RemoveWorkspace", dir);
+      }
       // drop tabs of that workspace
       const doomed = tabsRef.current.filter((t) => sameDir(t.directory, dir));
       for (const t of doomed) {
@@ -495,6 +510,7 @@ export default function App() {
       if (idx < 0) return;
       const tab = list[idx];
       if (tab.sessionId) void call("UnwatchSession", tab.directory, tab.sessionId).catch(() => {});
+      setClosedTabs((prev) => [...prev.filter((t) => t.key !== tab.key), { ...tab }].slice(-20));
       const remaining = list.filter((t) => t.key !== key);
       setTabs(remaining);
       updateRuntimes((p) => {
@@ -514,7 +530,7 @@ export default function App() {
         if (next && !sameDir(next.directory, activeDirRef.current)) setActiveDir(next.directory);
       }
     },
-    [setActiveDir, setActiveKey, setTabs, updateRuntimes],
+    [setActiveDir, setActiveKey, setClosedTabs, setTabs, updateRuntimes],
   );
 
   const openSession = useCallback(
@@ -534,6 +550,27 @@ export default function App() {
     },
     [loadRuntime, setActiveDir, setActiveKey, setTabs],
   );
+
+  const reopenClosedTab = useCallback(() => {
+    const stack = closedTabsRef.current;
+    const tab = stack[stack.length - 1];
+    if (!tab) {
+      toast("没有可重新打开的标签页", "info");
+      return;
+    }
+    setClosedTabs(stack.slice(0, -1));
+    if (!workspacesRef.current.some((w) => sameDir(w.directory, tab.directory))) {
+      toast("该标签页所属的工作区已被移除", "error");
+      return;
+    }
+    if (tab.draft || !tab.sessionId) {
+      setTabs((prev) => [...prev.filter((t) => t.key !== tab.key), { ...tab, draft: true }]);
+      setActiveKey(tab.key);
+      if (!sameDir(tab.directory, activeDirRef.current)) setActiveDir(tab.directory);
+      return;
+    }
+    openSession(tab.directory, tab.sessionId, tab.meta);
+  }, [openSession, setActiveDir, setActiveKey, setClosedTabs, setTabs]);
 
   /* ------------------------------ session ops ------------------------------- */
 
@@ -556,9 +593,13 @@ export default function App() {
         void call("UnwatchSession", dir, id).catch(() => {});
       }
       setSessionsByDir((prev) => ({ ...prev, [dir]: (prev[dir] || []).filter((s) => s.id !== id) }));
+      const key = sKey(dir, id);
+      setPinnedKeys((prev) => prev.filter((k) => k !== key));
+      setArchivedKeys((prev) => prev.filter((k) => k !== key));
+      setClosedTabs((prev) => prev.filter((t) => !(t.sessionId === id && sameDir(t.directory, dir))));
       await fetchSessions(dir, { silent: true });
     },
-    [closeTab, fetchSessions],
+    [closeTab, fetchSessions, setArchivedKeys, setClosedTabs, setPinnedKeys],
   );
 
   const forkSession = useCallback(
@@ -648,9 +689,23 @@ export default function App() {
   );
 
   const createAndSend = useCallback(
-    async (dir: string, req: PromptRequest): Promise<boolean> => {
+    async (baseDir: string, req: PromptRequest, opts?: DraftConfig): Promise<boolean> => {
       const rawText = req.text.trim();
       const payloadText = rawText || "请检查附件中的图片。";
+      const draftTab =
+        tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, baseDir)) ||
+        tabsRef.current.find((t) => t.draft && sameDir(t.directory, baseDir));
+      let dir = baseDir;
+      if (opts?.env === "worktree") {
+        try {
+          const folder = await call("NewWorktreeWithBase", baseDir, deriveTitle(rawText), opts.baseBranch || "");
+          dir = folder.directory;
+          await fetchWorkspaces();
+        } catch (e) {
+          toastError(e, "无法创建工作树");
+          return false;
+        }
+      }
       let session: Session;
       try {
         session = await call("Create", dir, deriveTitle(rawText));
@@ -659,9 +714,6 @@ export default function App() {
         return false;
       }
       const optimistic = messageFromPrompt(session.id, payloadText, req.images);
-      const draftTab =
-        tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, dir)) ||
-        tabsRef.current.find((t) => t.draft && sameDir(t.directory, dir));
       const oldKey = draftTab?.key || "";
       const newTab: OpenTab = { key: session.id, directory: dir, sessionId: session.id, draft: false, meta: session, title: session.title };
       if (draftTab) {
@@ -695,9 +747,9 @@ export default function App() {
         pendingUser: [optimistic],
         connection: "connecting",
         startedAt: Date.now(),
-        model: req.model ? { provider: req.model.provider, model: req.model.id } : null,
-        mode: req.mode || "",
-        thinkingLevel: req.effort || "",
+        model: opts?.model ? { provider: opts.model.provider, model: opts.model.id } : null,
+        mode: opts?.mode || "",
+        thinkingLevel: opts?.effort || "",
       };
       updateRuntimes((p) => ({ ...p, [session.id]: init }));
       setSessionsByDir((prev) => ({ ...prev, [dir]: [session, ...(prev[dir] || []).filter((s) => s.id !== session.id)] }));
@@ -706,9 +758,9 @@ export default function App() {
           text: payloadText,
           images: req.images,
           queueMode: "enqueue",
-          model: req.model || undefined,
-          mode: req.mode || undefined,
-          effort: req.effort || undefined,
+          model: opts?.model || undefined,
+          mode: opts?.mode || undefined,
+          effort: opts?.effort || undefined,
         });
         void fetchSessions(dir, { silent: true });
         await loadRuntime(dir, session.id, session.id, { optimistic, keepExisting: true });
@@ -724,7 +776,7 @@ export default function App() {
         return false;
       }
     },
-    [fetchSessions, loadRuntime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
+    [fetchSessions, fetchWorkspaces, loadRuntime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
   );
 
   const handleSend = useCallback(
@@ -733,14 +785,11 @@ export default function App() {
       if (!tab) return false;
       if (tab.draft || !tab.sessionId) {
         const cfg = draftConfigsRef.current[tabKey] || {};
-        return createAndSend(tab.directory, {
-          text: req.text,
-          images: req.images,
-          queueMode: "enqueue",
-          model: cfg.model,
-          mode: cfg.mode,
-          effort: cfg.effort,
-        });
+        return createAndSend(
+          tab.directory,
+          { text: req.text, images: req.images, queueMode: "enqueue" },
+          { model: cfg.model, mode: cfg.mode, effort: cfg.effort, env: cfg.env, baseBranch: cfg.baseBranch },
+        );
       }
       return sendExisting(tab, req);
     },
@@ -752,14 +801,11 @@ export default function App() {
       const dir = activeDirRef.current;
       if (!dir) return false;
       const cfg = draftConfigsRef.current["welcome"] || {};
-      const ok = await createAndSend(dir, {
-        text: req.text,
-        images: req.images,
-        queueMode: "enqueue",
-        model: cfg.model,
-        mode: cfg.mode,
-        effort: cfg.effort,
-      });
+      const ok = await createAndSend(
+        dir,
+        { text: req.text, images: req.images, queueMode: "enqueue" },
+        { model: cfg.model, mode: cfg.mode, effort: cfg.effort, env: cfg.env, baseBranch: cfg.baseBranch },
+      );
       if (ok) {
         setDraftConfigs((p) => {
           if (!("welcome" in p)) return p;
@@ -874,10 +920,92 @@ export default function App() {
     [activeTabForConfig, updateRuntimes],
   );
 
+  const selectDraftEnv = useCallback(
+    (env: "local" | "worktree", baseBranch?: string) => {
+      const tab = activeTabForConfig();
+      const cfgKey = tab?.key || "welcome";
+      setDraftConfigs((p) => ({
+        ...p,
+        [cfgKey]: { ...(p[cfgKey] || {}), env, baseBranch: baseBranch ?? (env === "worktree" ? p[cfgKey]?.baseBranch : undefined) },
+      }));
+    },
+    [activeTabForConfig],
+  );
+
+  const selectDraftBaseBranch = useCallback(
+    (baseBranch: string) => {
+      const tab = activeTabForConfig();
+      const cfgKey = tab?.key || "welcome";
+      setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), baseBranch } }));
+    },
+    [activeTabForConfig],
+  );
+
+  const updateActivePlan = useCallback(
+    (plan: PlanItem[]) => {
+      const tab = activeTabForConfig();
+      if (!tab) return;
+      updateRuntimes((p) => {
+        const c = p[tab.key];
+        if (!c) return p;
+        return { ...p, [tab.key]: { ...c, plan } };
+      });
+    },
+    [activeTabForConfig, updateRuntimes],
+  );
+
+  const injectComposer = useCallback((text: string) => {
+    if (!text.trim()) return;
+    setComposerInject((prev) => ({ text, nonce: prev.nonce + 1 }));
+  }, []);
+
+  const approvePlan = useCallback(
+    async (plan: PlanItem[], note?: string) => {
+      const tab = activeTabForConfig();
+      if (!tab?.sessionId) return;
+      const lines = plan.map((p, i) => `${i + 1}. [${p.status || "pending"}] ${p.title || "未命名步骤"}`).join("\n");
+      if (!lines) return;
+      const text = `计划已批准，请按以下计划开始实现：\n${lines}${note?.trim() ? `\n\n补充说明：${note.trim()}` : ""}`;
+      try {
+        const applied = await call("SetMode", tab.directory, tab.sessionId, "auto");
+        updateRuntimes((p) => {
+          const c = p[tab.key];
+          if (!c) return p;
+          return { ...p, [tab.key]: { ...c, mode: applied || "auto" } };
+        });
+        await sendExisting(tab, { text, queueMode: "enqueue" });
+      } catch (e) {
+        toastError(e, "无法开始实现计划");
+      }
+    },
+    [activeTabForConfig, sendExisting, updateRuntimes],
+  );
+
+  const togglePinned = useCallback(
+    (dir: string, id: string) => {
+      const key = sKey(dir, id);
+      setPinnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+    },
+    [setPinnedKeys],
+  );
+
+  const toggleArchived = useCallback(
+    (dir: string, id: string) => {
+      const key = sKey(dir, id);
+      setArchivedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+    },
+    [setArchivedKeys],
+  );
+
   const slashAction = useCallback(
     async (action: string) => {
       const tab = activeTabForConfig();
-      if (!tab?.sessionId) return;
+      if (!tab?.sessionId) {
+        if (["compact", "export", "fork"].includes(action)) {
+          toast("发送第一条消息创建会话后即可使用该命令", "info");
+        }
+        return;
+      }
       try {
         if (action === "compact") {
           const ok = await confirmAction({
@@ -1121,11 +1249,15 @@ export default function App() {
     const offDrop = on("imageDrop", (items: ImageAttachment[]) => {
       window.dispatchEvent(new CustomEvent("mote:add-images", { detail: items }));
     });
+    const offAttachmentDrop = on("attachmentDrop", (items: unknown[]) => {
+      window.dispatchEvent(new CustomEvent("mote:add-attachments", { detail: items }));
+    });
     return () => {
       offWatch?.();
       offCommand?.();
       offOpen?.();
       offDrop?.();
+      offAttachmentDrop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1252,6 +1384,26 @@ export default function App() {
   );
   const modelLabel = currentModel ? `${currentModel.provider}/${currentModel.model}` : "";
 
+  // Cumulative session usage for the status bar (unified with ContextPanel).
+  useEffect(() => {
+    const tab = activeTab;
+    if (!tab?.sessionId) {
+      setActiveSessionUsage(null);
+      return;
+    }
+    let alive = true;
+    call("SessionUsage", tab.directory, tab.sessionId)
+      .then((u) => {
+        if (alive) setActiveSessionUsage(u || null);
+      })
+      .catch(() => {
+        if (alive) setActiveSessionUsage(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeTab?.key, activeTab?.sessionId, activeTab?.directory, activeRuntime?.busy, activeRuntime?.lastDurationMs, activeSession?.updated_at]);
+
   const runtimeAvailable = moteState ? Boolean(moteState.available) && !moteState.serverError : null;
   const runtimeError = moteState?.serverError || moteState?.error || "";
 
@@ -1262,13 +1414,16 @@ export default function App() {
         const st = t.sessionId
           ? statusByKey[sKey(t.directory, t.sessionId)] || (runtimes[t.key]?.busy ? "running" : null)
           : statusByKey[sKey(t.directory, "draft:" + t.key)] || null;
+        const folder = workspaces.find((w) => sameDir(w.directory, t.directory));
         return {
           ...t,
           resolvedTitle: t.draft ? t.title || "新建任务" : sess?.title || t.title || "会话",
           status: st,
+          worktree: Boolean(folder?.worktreeOf),
+          worktreeBranch: folder?.branch || "",
         };
       }),
-    [tabs, sessionsByDir, statusByKey, runtimes],
+    [tabs, sessionsByDir, statusByKey, runtimes, workspaces],
   );
 
   const sessionStatusForSidebar = useMemo(() => {
@@ -1390,6 +1545,9 @@ export default function App() {
       if (key === "k") {
         e.preventDefault();
         setPaletteOpen(true);
+      } else if (e.shiftKey && key === "t") {
+        e.preventDefault();
+        reopenClosedTab();
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         newTask();
@@ -1431,7 +1589,7 @@ export default function App() {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [platform, paletteOpen, settingsOpen, worktreeOpen, closeTab, newTask, openPanel, openSettings, setRightOpen, setSidebarOpen, setTerminalOpen]);
+  }, [platform, paletteOpen, settingsOpen, worktreeOpen, closeTab, newTask, openPanel, openSettings, reopenClosedTab, setRightOpen, setSidebarOpen, setTerminalOpen]);
 
   /* --------------------------------- render --------------------------------- */
 
@@ -1522,6 +1680,11 @@ export default function App() {
           onDeleteSession={deleteSession}
           onForkSession={forkSession}
           onOpenFile={openFileInEditor}
+          pinnedKeys={pinnedKeys}
+          archivedKeys={archivedKeys}
+          onTogglePin={togglePinned}
+          onToggleArchive={toggleArchived}
+          openWorkspaceSignal={workspaceMenuNonce}
         />
       )}
 
@@ -1536,9 +1699,6 @@ export default function App() {
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           rightOpen={rightOpen}
           onToggleRight={() => setRightOpen((v) => !v)}
-          branch={activeStatus?.git ? activeStatus.branch || "detached" : ""}
-          changesCount={activeStatus?.changes || 0}
-          onOpenChanges={() => openPanel("changes")}
           terminalOpen={terminalOpen}
           onToggleTerminal={() => setTerminalOpen((v) => !v)}
           onOpenPalette={() => setPaletteOpen(true)}
@@ -1611,6 +1771,14 @@ export default function App() {
                   onOpenSettings={openSettings}
                   onTrust={handleTrustActive}
                   onOpenPanel={openPanel}
+                  injectText={composerInject.text}
+                  injectNonce={composerInject.nonce}
+                  onApprovePlan={approvePlan}
+                  onPlanChange={updateActivePlan}
+                  draftEnv={draftCfg.env || "local"}
+                  draftBaseBranch={draftCfg.baseBranch || ""}
+                  onSelectDraftEnv={selectDraftEnv}
+                  onSelectDraftBaseBranch={selectDraftBaseBranch}
                 />
               ) : activeDir ? (
                 <div className="chat chat-draft welcome">
@@ -1645,19 +1813,14 @@ export default function App() {
                           onSelectModel={selectModel}
                           onSelectEffort={selectEffort}
                           onSelectMode={selectMode}
-                          onSlashAction={(action) => {
-                            if (action === "clear") return;
-                            const prompt =
-                              action === "compact"
-                                ? "总结我们目前的进展与关键决策，并建议下一步具体行动。"
-                                : action === "export"
-                                  ? "生成一份关于当前工作区与当前工作的简要状态报告。"
-                                  : action === "fork"
-                                    ? "为当前工作提出一个更清晰的替代方案。"
-                                    : "";
-                            if (prompt) void handleWelcomeSend({ text: prompt, queueMode: "enqueue" });
-                          }}
+                          onSlashAction={slashAction}
                           onOpenProviders={() => openSettings("providers")}
+                          injectText={composerInject.text}
+                          injectNonce={composerInject.nonce}
+                          draftEnv={draftCfg.env || "local"}
+                          draftBaseBranch={draftCfg.baseBranch || ""}
+                          onSelectDraftEnv={selectDraftEnv}
+                          onSelectDraftBaseBranch={selectDraftBaseBranch}
                         />
                       </div>
                       {activeDirSessions.length > 0 && (
@@ -1706,6 +1869,9 @@ export default function App() {
               onClose={() => setRightOpen(false)}
               onChanged={handleDataChanged}
               onOpenSession={(s) => openSession(s.workspace || activeDir, s.id, s)}
+              onInjectText={injectComposer}
+              onPlanChange={updateActivePlan}
+              onApprovePlan={approvePlan}
             />
           )}
         </div>
@@ -1717,9 +1883,18 @@ export default function App() {
         workspaceDir={activeDir}
         status={activeStatus}
         runtime={activeRuntime}
-        usage={activeRuntime?.usage || activeRuntime?.streamingUsage}
+        usage={activeSessionUsage?.usage || null}
+        usageTurns={activeSessionUsage?.turns || 0}
+        worktree={Boolean(activeFolder?.worktreeOf)}
         moteState={moteState}
         onOpenChanges={() => openPanel("changes")}
+        onOpenWorkspace={() => {
+          const wasOpen = sidebarOpen;
+          setSidebarOpen(true);
+          setSidebarView("sessions");
+          if (wasOpen) setWorkspaceMenuNonce((n) => n + 1);
+          else window.setTimeout(() => setWorkspaceMenuNonce((n) => n + 1), 60);
+        }}
         onOpenSettings={() => openSettings("about")}
       />
 
@@ -1744,6 +1919,7 @@ export default function App() {
         onNewWorktree={newWorktree}
         onRefreshAll={handleDataChanged}
         onOpenFile={openFileInEditor}
+        onReopenClosedTab={reopenClosedTab}
       />
 
       <SettingsModal

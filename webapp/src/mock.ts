@@ -315,6 +315,16 @@ let workspaceRules: Record<string, string> = {
   "AGENTS.md": `# Repository Guidelines\n\n- Use pnpm, never npm.\n- Components live under \`src/components\` in PascalCase files.\n- Every hook must have a colocated test in \`tests/\`.\n- Run \`pnpm test\` and \`pnpm typecheck\` before finishing.\n`,
 };
 
+let demoMemories: T.Memory[] = [
+  { id: "mem-1", text: "回答使用简体中文；代码注释保持简洁。", enabled: true, createdAt: now - 1000 * 60 * 60 * 24, updatedAt: now - 1000 * 60 * 60 * 24 },
+  { id: "mem-2", text: "提交前运行 go test ./... 与 npm run build。", enabled: true, createdAt: now - 1000 * 60 * 60 * 5, updatedAt: now - 1000 * 60 * 60 * 5 },
+];
+
+let customCommands: T.CustomCommandView[] = [
+  { name: "review", description: "Review the current diff for bugs, risks, and missing tests", content: `---\nname: "review"\ndescription: "Review the current diff for bugs, risks, and missing tests"\n---\n\nReview the current uncommitted changes. Focus on correctness, edge cases, and missing tests. Report findings with file and line references; do not edit files.\n`, path: "~/.config/mote/commands/review.md", scope: "user", editable: true },
+  { name: "commit", description: "Stage changes and write a conventional commit message", content: `---\nname: "commit"\ndescription: "Stage changes and write a conventional commit message"\n---\n\nInspect the current diff, group related changes, and propose a concise conventional commit message. Ask before committing if anything looks unrelated.\n`, path: "~/.config/mote/commands/commit.md", scope: "user", editable: true },
+];
+
 let schedules: T.Schedule[] = [
   { id: "sch1", name: "Morning standup digest", directory: DIR, prompt: "Summarize commits from the last 24 hours, open TODOs, and any failing tests. Keep it under 12 bullet points.", cron: "0 9 * * 1-5", enabled: true, reuseSession: true, sessionId: "s4", lastRunAt: now - 1000 * 60 * 60 * 5, lastStatus: "ok", nextRunAt: now + 1000 * 60 * 60 * 14, createdAt: now - 1000 * 60 * 60 * 24 * 12 },
   { id: "sch2", name: "Weekly dependency audit", directory: DIR, prompt: "Check package.json for outdated or vulnerable dependencies and draft a safe upgrade plan without editing files.", cron: "0 10 * * 1", enabled: false, reuseSession: false, nextRunAt: 0, createdAt: now - 1000 * 60 * 60 * 24 * 30 },
@@ -373,6 +383,7 @@ const handlers: Record<string, Handler> = {
   RemoveWorktree: (dir: string) => {
     workspaces = workspaces.filter((w) => w.directory !== dir);
   },
+  NewWorktreeWithBase: (dir: string, name: string, _base: string) => handlers.NewWorktreeTask(dir, name),
   MoteStatus: () => ({
     available: true, version: "2.0.2", source: "bundled", path: "/Applications/MoteDesk.app/Contents/Resources/mote/bin/mote",
     runtimeDir: "/Users/demo/Library/Application Support/MoteDesk/runtimes/mote",
@@ -540,6 +551,8 @@ const handlers: Record<string, Handler> = {
   },
   SaveArtifact: () => "/Users/demo/Downloads/artifact",
   PickImages: () => [],
+  PickAttachments: () => [],
+  FileToAttachment: () => { throw new Error("Demo mode: attachments are disabled"); },
   FileToImageAttachment: () => { throw new Error("Demo mode: attachments are disabled"); },
 
   Providers: () => providersState,
@@ -591,6 +604,15 @@ const handlers: Record<string, Handler> = {
   DeleteMCPServer: (name: string) => {
     mcpServers = mcpServers.filter((m) => m.name !== name);
   },
+  MCPRefresh: () => {},
+  MCPLogin: (_dir: string, name: string) => {
+    mcpServers = mcpServers.map((m) => (m.name === name ? { ...m, connected: true, authRequired: false } : m));
+    return "OAuth authorization stored";
+  },
+  MCPLogout: (_dir: string, name: string) => {
+    mcpServers = mcpServers.map((m) => (m.name === name ? { ...m, connected: false } : m));
+    return "Removed OAuth authorization";
+  },
 
   SkillsLibrary: (_dir: string) => ({ skills, userDir: "~/.config/mote/skills", workspaceDir: `${DIR}/.mote/skills`, workspaceTrusted: true }),
   SaveSkill: (_dir: string, scope: string, name: string, description: string, body: string) => {
@@ -631,10 +653,32 @@ const handlers: Record<string, Handler> = {
     delete workspaceRules[name];
     delete files[name];
   },
-  CustomCommands: () => [
-    { name: "review", description: "Review the current diff for bugs, risks, and missing tests", content: `---\nname: "review"\ndescription: "Review the current diff for bugs, risks, and missing tests"\n---\n\nReview the current uncommitted changes. Focus on correctness, edge cases, and missing tests. Report findings with file and line references; do not edit files.\n`, path: "~/.config/mote/commands/review.md" },
-    { name: "commit", description: "Stage changes and write a conventional commit message", content: `---\nname: "commit"\ndescription: "Stage changes and write a conventional commit message"\n---\n\nInspect the current diff, group related changes, and propose a concise conventional commit message. Ask before committing if anything looks unrelated.\n`, path: "~/.config/mote/commands/commit.md" },
-  ],
+  CustomCommands: () => customCommands,
+  SaveCustomCommand: (_dir: string, scope: string, name: string, description: string, body: string) => {
+    const content = `---\nname: "${name}"\ndescription: "${description}"\n---\n\n${body}\n`;
+    const path = scope === "workspace" ? `${DIR}/.mote/commands/${name}.md` : `~/.config/mote/commands/${name}.md`;
+    const rec: T.CustomCommandView = { name, description, content, path, scope, editable: true };
+    if (customCommands.some((c) => c.name === name && c.scope === scope)) {
+      customCommands = customCommands.map((c) => (c.name === name && c.scope === scope ? rec : c));
+    } else {
+      customCommands = [...customCommands, rec];
+    }
+    return rec;
+  },
+  DeleteCustomCommand: (_dir: string, scope: string, name: string) => {
+    customCommands = customCommands.filter((c) => !(c.name === name && (c.scope || "user") === scope));
+  },
+  Memories: () => demoMemories,
+  SaveMemory: (mem: T.Memory) => {
+    const saved: T.Memory = { ...mem, id: mem.id || "mem-" + Math.random().toString(36).slice(2, 7), createdAt: mem.createdAt || Date.now(), updatedAt: Date.now() };
+    if (demoMemories.some((m) => m.id === saved.id)) demoMemories = demoMemories.map((m) => (m.id === saved.id ? saved : m));
+    else demoMemories = [...demoMemories, saved];
+    return saved;
+  },
+  DeleteMemory: (id: string) => {
+    demoMemories = demoMemories.filter((m) => m.id !== id);
+  },
+  SaveTextFile: (_defaultName: string, _content: string) => "/Users/demo/Documents/plan.md",
 
   Files: (_dir: string, path: string) => {
     const clean = path.replace(/^\.\//, "") || ".";
@@ -711,11 +755,31 @@ const handlers: Record<string, Handler> = {
   Commit: () => "a1b2c3d",
   CommitStaged: () => "e4f5a6b",
   CreatePR: () => "https://github.com/aurora-labs/aurora/pull/42",
+  GitFetch: () => "fetched",
+  GitPull: () => "up to date",
+  GitPush: () => "pushed",
+  GitBranchChanges: (dir: string) => ({ base: "main", changes: (handlers.Changes(dir, "") as T.ChangeSet).changes || [] }),
+  GitPRStatus: () => ({
+    available: true,
+    number: 42,
+    state: "OPEN",
+    title: "Add streaming command palette with fuzzy search",
+    url: "https://github.com/aurora-labs/aurora/pull/42",
+    mergeStateStatus: "CLEAN",
+    checks: [
+      { name: "build", status: "COMPLETED", conclusion: "SUCCESS" },
+      { name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+      { name: "lint", status: "IN_PROGRESS" },
+    ],
+  }),
   GitHistory: () => ({
     current: "feat/agent-desktop",
     head: "c1f2e3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0",
     branches: ["main", "feat/agent-desktop", "fix/auth-flake"],
     remotes: ["origin"],
+    upstream: "origin/feat/agent-desktop",
+    ahead: 2,
+    behind: 1,
     history: [
       { hash: "c1f2e3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0", subject: "feat: add fuzzy command palette with grouped results", author: "Mira Chen", date: iso(-1000 * 60 * 40) },
       { hash: "b2e3f4a5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1", subject: "refactor: extract sidebar session list into hook", author: "Devon Park", date: iso(-1000 * 60 * 60 * 6) },

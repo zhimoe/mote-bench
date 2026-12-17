@@ -4,8 +4,10 @@ import {
   AlertCircle,
   Check,
   Copy,
+  Eye,
   FileJson,
   FolderOpen,
+  KeyRound,
   Pencil,
   PlugZap,
   Plus,
@@ -96,6 +98,8 @@ function viewToServer(view: MCPServerView): MCPServer {
     deferred: Boolean(view.deferred),
     required: Boolean(view.required),
     timeoutSec: view.timeoutSec ?? 0,
+    oauth: Boolean(view.oauth),
+    oauthScopes: Array.isArray(view.oauthScopes) ? view.oauthScopes : [],
   };
 }
 
@@ -104,6 +108,7 @@ type StatusTone = "green" | "amber" | "red" | "grey";
 function statusOf(view: MCPServerView, runtimeOk: boolean): { tone: StatusTone; label: string } {
   if (!view.enabled) return { tone: "grey", label: "已禁用" };
   if (view.connected) return { tone: "green", label: "已连接" };
+  if (view.authRequired) return { tone: "red", label: "需要授权" };
   if (view.statusError) return { tone: "red", label: "错误" };
   if (runtimeOk) return { tone: "amber", label: "连接中…" };
   return { tone: "amber", label: "等待运行时" };
@@ -119,6 +124,9 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
   const [editor, setEditor] = useState<{ mode: "new" } | { mode: "edit"; server: MCPServerView } | null>(null);
   const [copied, setCopied] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  const [authBusy, setAuthBusy] = useState<string | null>(null);
+  const [inspect, setInspect] = useState<MCPServerView | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const seqRef = useRef(0);
 
@@ -226,6 +234,35 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
     }
   };
 
+  const runAuth = async (srv: MCPServerView, action: "login" | "logout") => {
+    if (authBusy) return;
+    setAuthBusy(srv.name);
+    try {
+      await call(action === "login" ? "MCPLogin" : "MCPLogout", dir, srv.name);
+      toast(action === "login" ? `${srv.name} OAuth 授权完成` : `${srv.name} 已退出授权`, "success");
+      await load(true);
+    } catch (err) {
+      toastError(err, action === "login" ? "OAuth 授权失败" : "退出授权失败");
+    } finally {
+      setAuthBusy(null);
+    }
+  };
+
+  const refreshRuntime = async (closeAfter = false) => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await call("MCPRefresh", dir);
+      await load(true);
+      toast("MCP 连接已刷新", "success", 1600);
+      if (closeAfter) setInspect(null);
+    } catch (err) {
+      toastError(err, "无法刷新 MCP 连接");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const existingNames = useMemo(() => (state?.servers ?? []).map((s) => s.name), [state]);
 
   if (loading && !state) {
@@ -323,6 +360,8 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
                     <span className="mcp-name">{srv.name}</span>
                     <span className="mcp-transport">{normalizeTransport(srv.transport)}</span>
                     {srv.required && <span className="badge badge-amber">必需</span>}
+                    {srv.oauth && <span className="badge badge-blue">OAuth</span>}
+                    {srv.authRequired && <span className="badge badge-red">需要授权</span>}
                     {srv.deferred && <span className="badge badge-plain">延迟加载</span>}
                     {srv.requireConfirmation && <span className="badge badge-plain">需要确认</span>}
                   </div>
@@ -333,9 +372,11 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
                         ? "已禁用"
                         : srv.connected
                           ? `已连接 · ${srv.toolCount} 个工具`
-                          : srv.statusError
-                            ? "连接失败"
-                            : status.label}
+                          : srv.authRequired
+                            ? "需要 OAuth 授权 — 点击“授权”完成登录"
+                            : srv.statusError
+                              ? "连接失败"
+                              : status.label}
                     </span>
                     {srv.enabled && !srv.connected && !srv.statusError && (
                       <Spinner className="mcp-mini-spinner" />
@@ -357,6 +398,23 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
                     label={`启用 ${srv.name}`}
                     disabled={isBusy}
                   />
+                  <IconButton label={`检查 ${srv.name}`} onClick={() => setInspect(srv)} disabled={isBusy}>
+                    <Eye />
+                  </IconButton>
+                  {srv.enabled && srv.transport !== "stdio" && srv.oauth && !srv.connected && (
+                    <IconButton
+                      label={`OAuth 授权 ${srv.name}`}
+                      onClick={() => void runAuth(srv, "login")}
+                      disabled={Boolean(authBusy)}
+                    >
+                      {authBusy === srv.name ? <Spinner /> : <KeyRound />}
+                    </IconButton>
+                  )}
+                  {srv.enabled && srv.transport !== "stdio" && srv.oauth && srv.connected && (
+                    <Button size="sm" variant="ghost" disabled={Boolean(authBusy)} onClick={() => void runAuth(srv, "logout")}>
+                      {authBusy === srv.name ? <Spinner /> : "退出授权"}
+                    </Button>
+                  )}
                   <IconButton
                     label={`编辑 ${srv.name}`}
                     onClick={() => setEditor({ mode: "edit", server: srv })}
@@ -401,6 +459,64 @@ export function MCPPanel({ dir }: { dir: string }): JSX.Element {
         </Button>
       </div>
 
+      {inspect && (
+        <Modal
+          open
+          onClose={() => setInspect(null)}
+          title={`检查 MCP 服务器 · ${inspect.name}`}
+          subtitle="运行时连接状态与工具概览"
+          icon={<PlugZap size={17} />}
+          size="lg"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setInspect(null)}>
+                关闭
+              </Button>
+              <Button variant="soft" disabled={refreshing} onClick={() => void refreshRuntime(true)}>
+                {refreshing ? <Spinner /> : <RefreshCw />} 重新连接
+              </Button>
+            </>
+          }
+        >
+          <div className="mcp-inspect">
+            <div className="mcp-inspect-grid">
+              <div><span>传输方式</span><strong className="mono">{normalizeTransport(inspect.transport)}</strong></div>
+              <div><span>启用</span><strong>{inspect.enabled ? "是" : "否"}</strong></div>
+              <div><span>运行时状态</span><strong>{!inspect.inRuntime ? "运行时未加载" : inspect.connected ? "已连接" : inspect.authRequired ? "需要 OAuth 授权" : "未连接"}</strong></div>
+              <div><span>工具数量</span><strong className="mono">{inspect.connected ? inspect.toolCount : "—"}</strong></div>
+              <div><span>OAuth</span><strong>{inspect.oauth ? `已启用${inspect.oauthScopes?.length ? ` · ${inspect.oauthScopes.join(" ")}` : ""}` : "未启用"}</strong></div>
+              <div><span>延迟加载</span><strong>{inspect.deferred ? "是" : "否"}</strong></div>
+              <div><span>需要确认</span><strong>{inspect.requireConfirmation ? "是" : "否"}</strong></div>
+              <div><span>超时</span><strong className="mono">{inspect.timeoutSec ? `${inspect.timeoutSec}s` : "运行时默认"}</strong></div>
+            </div>
+            {inspect.transport === "stdio" ? (
+              <div className="mcp-inspect-cmd">
+                <span className="mcp-inspect-label">启动命令</span>
+                <pre className="mono selectable">{inspect.command} {(inspect.args || []).join(" ")}</pre>
+              </div>
+            ) : (
+              <div className="mcp-inspect-cmd">
+                <span className="mcp-inspect-label">端点</span>
+                <pre className="mono selectable">{inspect.url}</pre>
+              </div>
+            )}
+            {inspect.statusError && (
+              <Hint tone="danger">
+                <span className="mono">{inspect.statusError}</span>
+              </Hint>
+            )}
+            {inspect.authRequired && inspect.oauth && (
+              <Hint tone="warn">
+                此服务器需要 OAuth 授权。点击“授权”会启动 Mote 的 OAuth 流程并在系统浏览器中完成登录。
+              </Hint>
+            )}
+            <div className="mcp-inspect-note">
+              工具名称列表由 Mote 运行时管理；当前显示连接状态与工具数量，重新连接后会刷新。
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {editor && (
         <MCPServerEditor
           key={editor.mode === "edit" ? `edit:${editor.server.name}` : "new"}
@@ -440,6 +556,8 @@ function MCPServerEditor({
   const [command, setCommand] = useState(existing?.command ?? "");
   const [argsText, setArgsText] = useState((existing?.args ?? []).join("\n"));
   const [url, setUrl] = useState(existing?.url ?? "");
+  const [oauth, setOauth] = useState(Boolean(existing?.oauth));
+  const [oauthScopes, setOauthScopes] = useState((existing?.oauthScopes ?? []).join(" "));
   const [showAll, setShowAll] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -494,6 +612,8 @@ function MCPServerEditor({
       deferred,
       required,
       timeoutSec: timeoutNum,
+      oauth: transport !== "stdio" ? oauth : false,
+      oauthScopes: transport !== "stdio" ? oauthScopes.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean) : [],
     };
     try {
       await call("SaveMCPServer", payload);
@@ -632,6 +752,32 @@ function MCPServerEditor({
               spellCheck={false}
             />
           </Field>
+        )}
+
+        {transport !== "stdio" && (
+          <div className="mcp-options">
+            <div className="sp-label">OAuth 2.1 授权</div>
+            <div className="sp-toggle-row">
+              <div className="sp-toggle-text">
+                <span className="sp-toggle-label">启用 OAuth</span>
+                <span className="sp-toggle-hint">
+                  对需要登录的远程 MCP 服务器使用 OAuth；保存后可在列表中点击“授权”完成浏览器登录。
+                </span>
+              </div>
+              <Toggle checked={oauth} onChange={setOauth} label="启用 OAuth" />
+            </div>
+            {oauth && (
+              <Field label="Scopes（可选）" hint="空格或逗号分隔；留空使用服务器发现的默认值。">
+                <input
+                  className="input input-mono"
+                  value={oauthScopes}
+                  onChange={(e) => setOauthScopes(e.target.value)}
+                  placeholder="read write"
+                  spellCheck={false}
+                />
+              </Field>
+            )}
+          </div>
         )}
 
         <div className="mcp-options">

@@ -328,11 +328,13 @@ type ModelsReport struct {
 }
 
 type MCPServerStatus struct {
-	Name      string `json:"name"`
-	Transport string `json:"transport"`
-	Connected bool   `json:"connected"`
-	ToolCount int    `json:"tool_count"`
-	Error     string `json:"error,omitempty"`
+	Name         string `json:"name"`
+	Transport    string `json:"transport"`
+	Connected    bool   `json:"connected"`
+	ToolCount    int    `json:"tool_count"`
+	OAuth        bool   `json:"oauth,omitempty"`
+	AuthRequired bool   `json:"auth_required,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 type PluginInfo struct {

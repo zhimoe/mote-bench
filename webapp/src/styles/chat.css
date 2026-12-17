@@ -884,11 +884,20 @@
   overflow: hidden;
   }
 
+.plan-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+}
+
 .plan-strip-head {
   display: flex;
   align-items: center;
+  flex: 1;
+  min-width: 0;
   gap: 7px;
-  width: 100%;
+  width: auto;
   height: 34px;
   padding: 0 10px;
   color: var(--text-2);
@@ -2149,4 +2158,218 @@
 
 :root[data-theme="light"] .tool-body {
   background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+}
+
+
+/* ---------------------------- composer extras ---------------------------- */
+
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 12px 8px;
+}
+
+.composer-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 5px 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-faint);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.composer-file-name {
+  min-width: 0;
+}
+
+.composer-file-size {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.composer-file-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  color: var(--faint);
+}
+
+.composer-file-remove:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-tool.is-worktree {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.composer-menu-env,
+.composer-menu-branch {
+  min-width: 270px;
+}
+
+.composer-menu-label {
+  padding: 6px 9px 4px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.composer-context {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 12px 7px;
+  position: relative;
+}
+
+.composer-hero .composer-context {
+  padding-bottom: 8px;
+}
+
+.composer-context-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--faint);
+  font-size: 10px;
+  transition: background var(--speed) var(--ease), color var(--speed) var(--ease);
+}
+
+.composer-context-btn:hover,
+.composer-context-btn.open {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+
+.composer-context-track {
+  width: 64px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.composer-context-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 240ms var(--ease);
+}
+
+.composer-context-fill.is-mid {
+  background: var(--amber);
+}
+
+.composer-context-fill.is-high {
+  background: var(--red);
+}
+
+.composer-context-pct {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.composer-context-raw {
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.composer-context-pop {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 4px);
+  z-index: 80;
+  width: 292px;
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.composer-context-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+.composer-context-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.composer-context-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.composer-context-rows > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.composer-context-rows > div > span:first-child {
+  color: var(--muted);
+}
+
+.composer-context-note {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-faint);
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.plan-strip-approve {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 11px;
+  font-weight: 600;
+  transition: opacity var(--speed) var(--ease), transform 80ms var(--ease);
+}
+
+.plan-strip-approve:hover {
+  opacity: 0.92;
+}
+
+.plan-strip-approve:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

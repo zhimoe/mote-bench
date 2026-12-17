@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -86,7 +87,11 @@ func (d *Desktop) runScheduledTask(ctx context.Context, task scheduler.Task) (se
 		}
 		sessionID = created.ID
 	}
-	req := mote.PromptRequest{Text: task.Prompt}
+	prompt := task.Prompt
+	if skill := strings.TrimSpace(task.Skill); skill != "" {
+		prompt = "请使用技能 `" + skill + "` 来完成以下任务：\n\n" + prompt
+	}
+	req := mote.PromptRequest{Text: prompt}
 	if task.Model.Provider != "" && task.Model.ID != "" {
 		req.Model = &mote.ModelRef{Provider: task.Model.Provider, ID: task.Model.ID}
 	}

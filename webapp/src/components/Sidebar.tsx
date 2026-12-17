@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   Check,
   ChevronDown,
   Copy,
@@ -12,6 +14,8 @@ import {
   GitFork,
   GitBranch,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Search,
@@ -53,6 +57,11 @@ export interface SidebarProps {
   onDeleteSession: (dir: string, id: string) => Promise<void>;
   onForkSession: (dir: string, id: string) => Promise<void>;
   onOpenFile: (path: string) => void;
+  pinnedKeys: string[];
+  archivedKeys: string[];
+  onTogglePin: (dir: string, id: string) => void;
+  onToggleArchive: (dir: string, id: string) => void;
+  openWorkspaceSignal?: number;
 }
 
 function statusKey(dir: string, id: string) {
@@ -116,12 +125,18 @@ export function Sidebar(props: SidebarProps) {
     onDeleteSession,
     onForkSession,
     onOpenFile,
+    pinnedKeys,
+    archivedKeys,
+    onTogglePin,
+    onToggleArchive,
+    openWorkspaceSignal,
   } = props;
 
   const [wsOpen, setWsOpen] = useState(false);
   const [wsRename, setWsRename] = useState<{ dir: string; name: string } | null>(null);
   const [wsRenameValue, setWsRenameValue] = useState("");
   const [sessionQuery, setSessionQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "running" | "attention" | "done" | "archived">("all");
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hitsLoading, setHitsLoading] = useState(false);
   const [hitsQuery, setHitsQuery] = useState("");
@@ -133,6 +148,14 @@ export function Sidebar(props: SidebarProps) {
   const [fileSearching, setFileSearching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wsWrapRef = useRef<HTMLDivElement>(null);
+  const lastWsSignal = useRef(openWorkspaceSignal ?? 0);
+
+  useEffect(() => {
+    const signal = openWorkspaceSignal ?? 0;
+    if (signal === lastWsSignal.current) return;
+    lastWsSignal.current = signal;
+    setWsOpen(true);
+  }, [openWorkspaceSignal]);
   const sessionsRequest = useRef(0);
   const filesRequest = useRef(0);
 
@@ -234,11 +257,43 @@ export function Sidebar(props: SidebarProps) {
   }, [fileQuery, activeDir, view]);
 
   const q = sessionQuery.trim().toLowerCase();
+  const pinnedSet = useMemo(() => new Set(pinnedKeys), [pinnedKeys]);
+  const archivedSet = useMemo(() => new Set(archivedKeys), [archivedKeys]);
   const filtered = useMemo(() => {
-    if (!q) return sessions;
-    return sessions.filter((s) => s.title.toLowerCase().includes(q) || s.model.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q));
-  }, [sessions, q]);
-  const groups = useMemo(() => (q ? [] : groupSessions(filtered)), [filtered, q]);
+    const scoped = sessions.filter((s) => {
+      const key = statusKey(activeDir, s.id);
+      const archived = archivedSet.has(key);
+      if (statusFilter === "archived") return archived;
+      if (archived) return false;
+      if (statusFilter === "all") return true;
+      return statusByKey[key] === statusFilter;
+    });
+    if (!q) return scoped;
+    return scoped.filter((s) => s.title.toLowerCase().includes(q) || s.model.toLowerCase().includes(q) || s.provider.toLowerCase().includes(q));
+  }, [sessions, q, statusFilter, archivedSet, statusByKey, activeDir]);
+  const pinnedSessions = useMemo(
+    () => (statusFilter === "archived" ? [] : filtered.filter((s) => pinnedSet.has(statusKey(activeDir, s.id)))),
+    [filtered, pinnedSet, statusFilter, activeDir],
+  );
+  const unpinned = useMemo(
+    () => filtered.filter((s) => !pinnedSet.has(statusKey(activeDir, s.id))),
+    [filtered, pinnedSet, activeDir],
+  );
+  const groups = useMemo(() => (q ? [] : groupSessions(unpinned)), [unpinned, q]);
+  const filterCounts = useMemo(() => {
+    const counts = { all: 0, running: 0, attention: 0, done: 0, archived: 0 };
+    for (const s of sessions) {
+      const key = statusKey(activeDir, s.id);
+      if (archivedSet.has(key)) {
+        counts.archived++;
+        continue;
+      }
+      counts.all++;
+      const st = statusByKey[key];
+      if (st === "running" || st === "attention" || st === "done") counts[st]++;
+    }
+    return counts;
+  }, [sessions, activeDir, archivedSet, statusByKey]);
 
   const hitSessions = useMemo(() => {
     if (!q || q.length < 2) return [];
@@ -253,7 +308,7 @@ export function Sidebar(props: SidebarProps) {
   const openSessionMenu = (e: React.MouseEvent, session: Session) => {
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const menuHeight = 168;
+    const menuHeight = 250;
     const y = Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 12);
     const x = Math.min(rect.right - 184, window.innerWidth - 196);
     setMenu({ session, x: Math.max(8, x), y: Math.max(8, y) });
@@ -274,6 +329,20 @@ export function Sidebar(props: SidebarProps) {
     } catch (e) {
       toastError(e);
     }
+  };
+
+  const askTogglePin = (session: Session) => {
+    setMenu(null);
+    const pinned = pinnedSet.has(statusKey(activeDir, session.id));
+    onTogglePin(activeDir, session.id);
+    toast(pinned ? "已取消置顶" : "已置顶会话", "success", 1400);
+  };
+
+  const askToggleArchive = (session: Session) => {
+    setMenu(null);
+    const archived = archivedSet.has(statusKey(activeDir, session.id));
+    onToggleArchive(activeDir, session.id);
+    toast(archived ? "已取消归档" : "会话已归档", "success", 1400);
   };
 
   const openRenameSession = (session: Session) => {
@@ -481,6 +550,30 @@ export function Sidebar(props: SidebarProps) {
                 </button>
               )}
             </div>
+            <div className="sidebar-filters" role="tablist" aria-label="按状态筛选会话">
+              {(
+                [
+                  ["all", "全部"],
+                  ["running", "运行中"],
+                  ["attention", "待处理"],
+                  ["done", "已完成"],
+                  ["archived", "已归档"],
+                ] as Array<[typeof statusFilter, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === key}
+                  className={cx("sidebar-filter", statusFilter === key && "active")}
+                  onClick={() => setStatusFilter(key)}
+                  title={`${label}（${filterCounts[key]}）`}
+                >
+                  {label}
+                  {filterCounts[key] > 0 && <span className="sidebar-filter-count">{filterCounts[key]}</span>}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="sidebar-body">
@@ -500,6 +593,15 @@ export function Sidebar(props: SidebarProps) {
               </div>
             ) : q ? (
               <>
+                {pinnedSessions.length > 0 && (
+                  <>
+                    <div className="sidebar-group-label">
+                      <span>已置顶</span>
+                      <span className="sidebar-count">{pinnedSessions.length}</span>
+                    </div>
+                    <div className="session-group">{pinnedSessions.map((s) => renderSessionRow(s))}</div>
+                  </>
+                )}
                 {q.length >= 2 && (
                   <div className="sidebar-group-label">
                     <span>最佳匹配</span>
@@ -524,13 +626,17 @@ export function Sidebar(props: SidebarProps) {
                 )}
                 <div className="sidebar-group-label">
                   <span>{q.length >= 2 ? "标题匹配" : "会话"}</span>
-                  <span className="sidebar-count">{filtered.length}</span>
+                  <span className="sidebar-count">{unpinned.length}</span>
                 </div>
                 <div className="session-group">
-                  {filtered.filter((s) => !hitSessions.some((h) => h.session?.id === s.id)).map((s) => renderSessionRow(s))}
+                  {unpinned
+                    .filter((s) => !pinnedSet.has(statusKey(activeDir, s.id)) && !hitSessions.some((h) => h.session?.id === s.id))
+                    .map((s) => renderSessionRow(s))}
                 </div>
                 {filtered.length === 0 && hitSessions.length === 0 && !hitsLoading && (
-                  <div className="sidebar-empty-inline">没有匹配“{sessionQuery}”的会话。</div>
+                  <div className="sidebar-empty-inline">
+                    {sessionQuery ? `没有匹配“${sessionQuery}”的会话。` : "当前筛选下没有会话。"}
+                  </div>
                 )}
               </>
             ) : sessions.length === 0 ? (
@@ -545,15 +651,31 @@ export function Sidebar(props: SidebarProps) {
                 }
               />
             ) : (
-              groups.map((group) => (
-                <div key={group.label} className="session-group-wrap">
-                  <div className="sidebar-group-label">
-                    <span>{group.label}</span>
-                    <span className="sidebar-count">{group.items.length}</span>
+              <>
+                {pinnedSessions.length > 0 && (
+                  <div className="session-group-wrap">
+                    <div className="sidebar-group-label">
+                      <span>已置顶</span>
+                      <span className="sidebar-count">{pinnedSessions.length}</span>
+                    </div>
+                    <div className="session-group">{pinnedSessions.map((s) => renderSessionRow(s))}</div>
                   </div>
-                  <div className="session-group">{group.items.map((s) => renderSessionRow(s))}</div>
-                </div>
-              ))
+                )}
+                {groups.map((group) => (
+                  <div key={group.label} className="session-group-wrap">
+                    <div className="sidebar-group-label">
+                      <span>{group.label}</span>
+                      <span className="sidebar-count">{group.items.length}</span>
+                    </div>
+                    <div className="session-group">{group.items.map((s) => renderSessionRow(s))}</div>
+                  </div>
+                ))}
+                {filtered.length === 0 && (
+                  <div className="sidebar-empty-inline">
+                    {statusFilter === "archived" ? "没有已归档的会话。" : "当前筛选下没有会话。"}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </>
@@ -641,6 +763,14 @@ export function Sidebar(props: SidebarProps) {
 
       {menu && (
         <div className="session-menu" style={{ left: menu.x, top: menu.y }}>
+          <button type="button" className="menu-item" onClick={() => askTogglePin(menu.session)}>
+            {pinnedSet.has(statusKey(activeDir, menu.session.id)) ? <PinOff size={14} /> : <Pin size={14} />}
+            {pinnedSet.has(statusKey(activeDir, menu.session.id)) ? "取消置顶" : "置顶会话"}
+          </button>
+          <button type="button" className="menu-item" onClick={() => askToggleArchive(menu.session)}>
+            {archivedSet.has(statusKey(activeDir, menu.session.id)) ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+            {archivedSet.has(statusKey(activeDir, menu.session.id)) ? "取消归档" : "归档会话"}
+          </button>
           <button type="button" className="menu-item" onClick={() => openRenameSession(menu.session)}>
             <Pencil size={14} /> 重命名
           </button>

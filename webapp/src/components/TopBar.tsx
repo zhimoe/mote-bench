@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import {
   Command,
-  GitBranch,
+  GitFork,
   PanelLeft,
   PanelRight,
   Plus,
@@ -12,7 +12,7 @@ import { cx } from "../lib/format";
 import type { OpenTab } from "../types";
 
 export interface TopBarProps {
-  tabs: Array<OpenTab & { resolvedTitle: string; status?: "running" | "attention" | "done" | null }>;
+  tabs: Array<OpenTab & { resolvedTitle: string; status?: "running" | "attention" | "done" | null; worktree?: boolean; worktreeBranch?: string }>;
   activeKey: string;
   onActivate: (key: string) => void;
   onClose: (key: string) => void;
@@ -21,9 +21,6 @@ export interface TopBarProps {
   onToggleSidebar: () => void;
   rightOpen: boolean;
   onToggleRight: () => void;
-  branch?: string;
-  changesCount: number;
-  onOpenChanges: () => void;
   terminalOpen: boolean;
   onToggleTerminal: () => void;
   onOpenPalette: () => void;
@@ -41,9 +38,6 @@ export function TopBar(props: TopBarProps) {
     onToggleSidebar,
     rightOpen,
     onToggleRight,
-    branch,
-    changesCount,
-    onOpenChanges,
     terminalOpen,
     onToggleTerminal,
     onOpenPalette,
@@ -107,6 +101,11 @@ export function TopBar(props: TopBarProps) {
               }}
             >
               <span className={cx("tab-dot", tab.status || (tab.draft ? "draft" : "idle"))} aria-hidden="true" />
+              {tab.worktree && (
+                <span className="tab-env-badge" title={`工作树${tab.worktreeBranch ? ` · ${tab.worktreeBranch}` : ""}`}>
+                  <GitFork size={11} />
+                </span>
+              )}
               <span className="tab-title truncate">{tab.resolvedTitle}</span>
               <span
                 role="button"
@@ -130,13 +129,6 @@ export function TopBar(props: TopBarProps) {
       </div>
 
       <div className="topbar-right no-drag">
-        {branch && (
-          <button type="button" className="topbar-branch" title="查看当前分支的更改" onClick={onOpenChanges}>
-            <GitBranch size={13} />
-            <span className="truncate">{branch}</span>
-            {changesCount > 0 && <span className="topbar-changes">{changesCount}</span>}
-          </button>
-        )}
         <div className="topbar-tools">
           <button
             type="button"

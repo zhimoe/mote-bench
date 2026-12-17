@@ -4,8 +4,10 @@ import {
   AlertCircle,
   CalendarClock,
   Check,
+  ChevronDown,
   Clock,
   Folder,
+  History,
   Pencil,
   Play,
   Plus,
@@ -15,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { call } from "../../bridge";
-import { basename, clockTime, cx, relativeTime } from "../../lib/format";
+import { basename, clockTime, cx, formatDuration, relativeTime } from "../../lib/format";
 import type { Folder as WorkspaceFolder, ProvidersState, Schedule, ScheduleModel, Session } from "../../types";
 import {
   Button,
@@ -220,6 +222,7 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
   const [workspaces, setWorkspaces] = useState<WorkspaceFolder[]>([]);
   const [providers, setProviders] = useState<ProvidersState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [historyOpen, setHistoryOpen] = useState<Record<string, boolean>>({});
 
   const seqRef = useRef(0);
 
@@ -444,6 +447,11 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
                       <span className="auto-ws" title={schedule.directory}>
                         <Folder /> {wsName}
                       </span>
+                      {schedule.skill && (
+                        <span className="auto-skill-tag" title={`绑定技能：${schedule.skill}`}>
+                          技能 · {schedule.skill}
+                        </span>
+                      )}
                     </div>
                     <div className="auto-meta">
                       <code className="auto-cron" title="Cron 表达式">
@@ -499,6 +507,39 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
                   )}
                 </div>
 
+                {(schedule.history?.length || 0) > 0 && (
+                  <div className="auto-history">
+                    <button
+                      type="button"
+                      className="auto-history-toggle"
+                      aria-expanded={Boolean(historyOpen[schedule.id])}
+                      onClick={() => setHistoryOpen((prev) => ({ ...prev, [schedule.id]: !prev[schedule.id] }))}
+                    >
+                      <ChevronDown size={13} className={cx("auto-history-chev", historyOpen[schedule.id] && "open")} />
+                      <History size={13} />
+                      运行历史
+                      <span className="rp-chip">{schedule.history?.length || 0}</span>
+                    </button>
+                    {historyOpen[schedule.id] && (
+                      <ul className="auto-history-list">
+                        {[...(schedule.history || [])].reverse().map((run, i) => {
+                          const meta = lastStatusMeta(run.status);
+                          return (
+                            <li key={`${run.startedAt}-${i}`} className="auto-history-item">
+                              <span className={cx("badge", `badge-${meta?.tone || "plain"}`)}>{meta?.label || run.status}</span>
+                              <span className="auto-history-time" title={absoluteTime(run.startedAt)}>
+                                {relativeTime(run.startedAt) || clockTime(run.startedAt)}
+                              </span>
+                              {run.durationMs ? <span className="auto-history-dur mono">{formatDuration(run.durationMs)}</span> : null}
+                              {run.sessionId && <span className="auto-history-session mono" title={run.sessionId}>#{run.sessionId.slice(0, 8)}</span>}
+                              {run.error && <span className="auto-history-error truncate" title={run.error}>{run.error}</span>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 <div className="auto-card-foot">
                   <div className="auto-last">
                     {status && (
@@ -609,6 +650,9 @@ function ScheduleEditor({
   const [modelValue, setModelValue] = useState(
     existing?.model?.provider && existing?.model?.id ? `${existing.model.provider}::${existing.model.id}` : "",
   );
+  const [skill, setSkill] = useState(existing?.skill || "");
+  const [skills, setSkills] = useState<string[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -646,6 +690,31 @@ function ScheduleEditor({
       window.clearTimeout(timer);
     };
   }, [cron]);
+
+  // Skills available in the selected workspace for the optional skill binding.
+  useEffect(() => {
+    if (!directory) {
+      setSkills([]);
+      return;
+    }
+    let cancelled = false;
+    setSkillsLoading(true);
+    call("SkillsLibrary", directory)
+      .then((lib) => {
+        if (cancelled) return;
+        const names = (lib?.skills || []).map((sk) => sk.name).filter(Boolean);
+        setSkills([...new Set(names)]);
+      })
+      .catch(() => {
+        if (!cancelled) setSkills([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSkillsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [directory]);
 
   // Sessions available for the selected workspace when reusing a session.
   useEffect(() => {
@@ -748,6 +817,7 @@ function ScheduleEditor({
       enabled,
       reuseSession,
       sessionId: reuseSession ? sessionId.trim() : "",
+      skill: skill.trim(),
       ...(model ? { model } : {}),
     };
 
@@ -965,6 +1035,22 @@ function ScheduleEditor({
                     </option>
                   ))}
                 </optgroup>
+              ))}
+            </select>
+          </Field>
+
+          <Field
+            label="绑定技能"
+            extra={skillsLoading ? <Spinner /> : undefined}
+            hint="可选。运行时会提示智能体优先使用所选技能；留空则不绑定。"
+          >
+            <select className="select" value={skill} onChange={(e) => setSkill(e.target.value)} disabled={skillsLoading}>
+              <option value="">不绑定技能</option>
+              {skill && !skills.includes(skill) && <option value={skill}>{skill}（已保存）</option>}
+              {skills.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
               ))}
             </select>
           </Field>

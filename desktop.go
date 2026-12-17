@@ -89,6 +89,9 @@ type WorkspaceStatus struct {
 	Trusted       bool     `json:"trusted"`
 	ProjectConfig bool     `json:"projectConfig"`
 	ProjectFiles  []string `json:"projectFiles"`
+	Upstream      string   `json:"upstream,omitempty"`
+	Ahead         int      `json:"ahead"`
+	Behind        int      `json:"behind"`
 }
 
 func projectConfigPaths() []string {
@@ -123,6 +126,11 @@ func (d *Desktop) WorkspaceStatus(ctx context.Context, directory string) (Worksp
 	}
 	status.Git = true
 	status.Branch, _ = git.Branch(ctx, directory)
+	if repo, ierr := git.Inspect(ctx, directory); ierr == nil {
+		status.Upstream = repo.Upstream
+		status.Ahead = repo.Ahead
+		status.Behind = repo.Behind
+	}
 	changes, err := git.DirtyCount(ctx, directory)
 	status.Changes = changes
 	status.Remotes = git.Remotes(ctx, directory)
@@ -151,10 +159,17 @@ func (d *Desktop) SetWorkspaceTrust(directory string, trusted bool) (opErr error
 	return nil
 }
 
-// NewWorktreeTask creates a git worktree on a new branch and registers it as a
-// workspace so a task can run without touching the parent checkout.
+// NewWorktreeTask creates a git worktree on a new branch based on HEAD and
+// registers it as a workspace so a task can run without touching the parent
+// checkout.
 func (d *Desktop) NewWorktreeTask(ctx context.Context, directory, name string) (result *workspace.Folder, opErr error) {
-	defer func() { d.record(directory, "", "git.worktree.create", "", opErr) }()
+	return d.NewWorktreeWithBase(ctx, directory, name, "")
+}
+
+// NewWorktreeWithBase creates a git worktree on a new branch based on the
+// named local branch (or HEAD when base is empty).
+func (d *Desktop) NewWorktreeWithBase(ctx context.Context, directory, name, base string) (result *workspace.Folder, opErr error) {
+	defer func() { d.record(directory, "", "git.worktree.create", base, opErr) }()
 	parent, err := d.folders.Get(directory)
 	if err != nil {
 		return nil, err
@@ -172,7 +187,7 @@ func (d *Desktop) NewWorktreeTask(ctx context.Context, directory, name string) (
 		return nil, err
 	}
 	path := git.UniquePath(filepath.Join(d.folders.Dir(), "worktrees", git.Slug(filepath.Base(repo))+"-"+slug))
-	if err := git.AddWorktree(ctx, repo, path, branch); err != nil {
+	if err := git.AddWorktreeFrom(ctx, repo, path, branch, base); err != nil {
 		return nil, err
 	}
 	created, err := d.folders.AddWorktree(path, parent.Directory, branch)
@@ -261,6 +276,21 @@ func (d *Desktop) OpenPath(path string) error {
 		return errors.New("path is empty")
 	}
 	return mygo.Shell.OpenPath(path)
+}
+
+// SaveTextFile prompts for a destination and writes UTF-8 text content.
+func (d *Desktop) SaveTextFile(ctx context.Context, defaultName, content string) (string, error) {
+	if strings.TrimSpace(defaultName) == "" {
+		defaultName = "export.txt"
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: filepath.Base(defaultName)})
+	if err != nil || path == "" {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func (d *Desktop) Platform() string { return runtime.GOOS }
@@ -393,6 +423,53 @@ func (d *Desktop) CreatePR(ctx context.Context, dir, title, body string) (result
 		return "", err
 	}
 	return git.CreatePullRequest(ctx, dir, title, body)
+}
+
+func (d *Desktop) GitFetch(ctx context.Context, dir string) (result string, opErr error) {
+	defer func() { d.record(dir, "", "git.fetch", "", opErr) }()
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	return git.Fetch(ctx, dir)
+}
+
+func (d *Desktop) GitPull(ctx context.Context, dir string) (result string, opErr error) {
+	defer func() { d.record(dir, "", "git.pull", "", opErr) }()
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	return git.Pull(ctx, dir)
+}
+
+func (d *Desktop) GitPush(ctx context.Context, dir string) (result string, opErr error) {
+	defer func() { d.record(dir, "", "git.push", "", opErr) }()
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	return git.Push(ctx, dir)
+}
+
+// GitBranchChanges lists the current branch's changes relative to the default
+// branch (committed, uncommitted, and untracked files).
+func (d *Desktop) GitBranchChanges(ctx context.Context, dir string) (git.RangeChanges, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return git.RangeChanges{}, err
+	}
+	res, err := git.BranchChangeList(ctx, dir)
+	if err != nil {
+		return git.RangeChanges{}, err
+	}
+	if res.Changes == nil {
+		res.Changes = []git.Change{}
+	}
+	return res, nil
+}
+
+func (d *Desktop) GitPRStatus(ctx context.Context, dir string) (git.PRStatus, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return git.PRStatus{Checks: []git.PRCheck{}}, err
+	}
+	return git.PullRequestStatus(ctx, dir)
 }
 
 func (d *Desktop) Hunks(ctx context.Context, dir, file string) ([]git.Hunk, error) {

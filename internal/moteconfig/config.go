@@ -952,6 +952,8 @@ type MCPServer struct {
 	Deferred            bool     `json:"deferred"`
 	Required            bool     `json:"required"`
 	TimeoutSec          int      `json:"timeoutSec"`
+	OAuth               bool     `json:"oauth,omitempty"`
+	OAuthScopes         []string `json:"oauthScopes,omitempty"`
 }
 
 func mcpServersObject(raw map[string]any) map[string]any {
@@ -994,11 +996,24 @@ func mcpServerFromMap(name string, entry map[string]any) MCPServer {
 			}
 		}
 	}
+	oauth := false
+	var scopes []string
+	if oauthCfg, ok := entry["oauth"].(map[string]any); ok {
+		oauth = boolVal(oauthCfg, "enabled")
+		if arr, ok := oauthCfg["scopes"].([]any); ok {
+			for _, sc := range arr {
+				if str, ok := sc.(string); ok {
+					scopes = append(scopes, str)
+				}
+			}
+		}
+	}
 	return MCPServer{
 		Name: name, Enabled: boolVal(entry, "enabled"), Transport: cmp.Or(stringVal(entry, "transport"), "stdio"),
 		Command: stringVal(entry, "command"), Args: args, URL: stringVal(entry, "url"),
 		RequireConfirmation: boolVal(entry, "require_confirmation"), Deferred: boolVal(entry, "deferred"),
 		Required: boolVal(entry, "required"), TimeoutSec: intVal(entry, "timeout_sec"),
+		OAuth: oauth, OAuthScopes: scopes,
 	}
 }
 
@@ -1070,6 +1085,28 @@ func (s *Store) SaveMCPServer(srv MCPServer) error {
 		existing["timeout_sec"] = srv.TimeoutSec
 	} else {
 		delete(existing, "timeout_sec")
+	}
+	if transport != "stdio" {
+		if srv.OAuth {
+			oauthCfg, _ := existing["oauth"].(map[string]any)
+			if oauthCfg == nil {
+				oauthCfg = map[string]any{}
+			}
+			oauthCfg["enabled"] = true
+			if len(srv.OAuthScopes) > 0 {
+				oauthCfg["scopes"] = srv.OAuthScopes
+			} else {
+				delete(oauthCfg, "scopes")
+			}
+			existing["oauth"] = oauthCfg
+		} else if oauthCfg, ok := existing["oauth"].(map[string]any); ok {
+			delete(oauthCfg, "enabled")
+			if len(oauthCfg) == 0 {
+				delete(existing, "oauth")
+			} else {
+				existing["oauth"] = oauthCfg
+			}
+		}
 	}
 	servers[name] = existing
 	raw["mcp_servers"] = servers

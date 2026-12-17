@@ -8,8 +8,12 @@ import {
   ClipboardList,
   Cpu,
   FileCode2,
+  FileText,
   Gauge,
+  GitBranch,
+  GitFork,
   ImagePlus,
+  Laptop,
   Paperclip,
   ShieldCheck,
   Slash,
@@ -19,14 +23,16 @@ import {
   Zap,
 } from "lucide-react";
 import { call } from "../bridge";
-import { cx } from "../lib/format";
+import { cx, formatBytes, formatCost, formatNumber } from "../lib/format";
 import type {
   CustomCommandView,
   ImageAttachment,
   ModelInfo,
   ModelsReport,
+  PickedAttachment,
   PromptRequest,
   ProvidersState,
+  Usage,
 } from "../types";
 import { toastError } from "./ui";
 
@@ -46,6 +52,14 @@ export interface ComposerProps {
   placeholder?: string;
   prefill?: string;
   prefillNonce?: number;
+  usage?: Usage | null;
+  contextTokens?: number;
+  injectText?: string;
+  injectNonce?: number;
+  draftEnv?: "local" | "worktree";
+  draftBaseBranch?: string;
+  onSelectDraftEnv?: (env: "local" | "worktree", baseBranch?: string) => void;
+  onSelectDraftBaseBranch?: (branch: string) => void;
   onSend: (req: PromptRequest) => Promise<boolean> | boolean | void;
   onStop: () => void;
   onSelectModel: (provider: string, model: string) => void;
@@ -144,6 +158,14 @@ export function Composer(props: ComposerProps) {
     placeholder,
     prefill,
     prefillNonce,
+    usage,
+    contextTokens,
+    injectText,
+    injectNonce,
+    draftEnv,
+    draftBaseBranch,
+    onSelectDraftEnv,
+    onSelectDraftBaseBranch,
     onSend,
     onStop,
     onSelectModel,
@@ -162,9 +184,13 @@ export function Composer(props: ComposerProps) {
     }
   });
   const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [files, setFiles] = useState<PickedAttachment[]>([]);
   const [queueMode, setQueueMode] = useState<"queue" | "steer">("queue");
   const [sending, setSending] = useState(false);
-  const [openMenu, setOpenMenu] = useState<"model" | "mode" | "effort" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"model" | "mode" | "effort" | "env" | "branch" | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [repoInfo, setRepoInfo] = useState<{ current: string; branches: string[] } | null>(null);
+  const lastInject = useRef<number>(injectNonce ?? 0);
   const [menuQuery, setMenuQuery] = useState("");
   const [mention, setMention] = useState<{ kind: "slash" | "file"; query: string; start: number; index: number } | null>(null);
   const [fileMatches, setFileMatches] = useState<string[]>([]);
@@ -185,9 +211,30 @@ export function Composer(props: ComposerProps) {
       setText("");
     }
     setImages([]);
+    setFiles([]);
     setMention(null);
     setOpenMenu(null);
+    setContextOpen(false);
   }, [draftKey]);
+
+  // Inject text coming from panel actions (diff comments, editor selections).
+  useEffect(() => {
+    const nonce = injectNonce ?? 0;
+    if (nonce === lastInject.current) return;
+    lastInject.current = nonce;
+    if (!injectText) return;
+    setText((prev) => {
+      const cur = prev.trimEnd();
+      return cur.trim() ? `${cur}\n\n${injectText}` : injectText;
+    });
+    window.setTimeout(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    }, 30);
+  }, [injectNonce, injectText]);
 
   useEffect(() => {
     try {
@@ -211,6 +258,50 @@ export function Composer(props: ComposerProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillNonce]);
+
+  // Load branch list for draft worktree selection.
+  useEffect(() => {
+    if (sessionId || !dir) {
+      setRepoInfo(null);
+      return;
+    }
+    let alive = true;
+    call("GitHistory", dir)
+      .then((repo) => {
+        if (!alive || !repo) return;
+        setRepoInfo({ current: repo.current || "", branches: Array.isArray(repo.branches) ? repo.branches : [] });
+      })
+      .catch(() => {
+        if (alive) setRepoInfo(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [dir, sessionId]);
+
+  const addPickedAttachments = useCallback((items: PickedAttachment[]) => {
+    const nextImages: ImageAttachment[] = [];
+    const nextFiles: PickedAttachment[] = [];
+    for (const item of items) {
+      if (item.image && item.data) {
+        nextImages.push({ name: item.name, mime_type: item.mimeType, data: item.data, path: item.path });
+      } else {
+        nextFiles.push(item);
+      }
+    }
+    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, 4));
+    if (nextFiles.length) setFiles((prev) => [...prev, ...nextFiles].slice(0, 6));
+  }, []);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const items = (ev as CustomEvent<PickedAttachment[]>).detail;
+      if (!Array.isArray(items) || !items.length) return;
+      addPickedAttachments(items);
+    };
+    window.addEventListener("mote:add-attachments", handler);
+    return () => window.removeEventListener("mote:add-attachments", handler);
+  }, [addPickedAttachments]);
 
   // Auto-grow textarea.
   useLayoutEffect(() => {
@@ -239,16 +330,17 @@ export function Composer(props: ComposerProps) {
 
   // Close dropdown menus on outside click.
   useEffect(() => {
-    if (!openMenu && !mention) return;
+    if (!openMenu && !mention && !contextOpen) return;
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
         setMention(null);
+        setContextOpen(false);
       }
     };
     document.addEventListener("mousedown", onDown, true);
     return () => document.removeEventListener("mousedown", onDown, true);
-  }, [openMenu, mention]);
+  }, [openMenu, mention, contextOpen]);
 
   const modelProviders = useMemo<ProviderModels[]>(() => {
     if (catalog?.providers?.length) {
@@ -302,7 +394,8 @@ export function Composer(props: ComposerProps) {
 
   const slashMatches = useMemo(() => {
     const query = mention?.kind === "slash" ? mention.query.toLowerCase() : "";
-    const builtins = BUILTIN_SLASH.filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query)).map((c) => ({
+    const available = sessionId ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => !["compact", "export", "fork"].includes(c.id));
+    const builtins = available.filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query)).map((c) => ({
       id: c.id,
       label: c.label,
       desc: c.desc,
@@ -451,28 +544,45 @@ export function Composer(props: ComposerProps) {
     if (accepted.length) setImages((prev) => [...prev, ...accepted].slice(0, 4));
   };
 
-  const pickImages = async () => {
-    if (images.length >= 4) return;
+  const pickAttachments = async () => {
+    if (images.length >= 4 && files.length >= 6) return;
     try {
-      const picked = await call("PickImages", dir);
+      const picked = await call("PickAttachments", dir);
       if (!picked?.length) return;
-      setImages((prev) => [...prev, ...picked].slice(0, 4));
+      addPickedAttachments(picked);
     } catch (e) {
       toastError(e);
     }
   };
 
+  const composeFileContext = (list: PickedAttachment[]): string => {
+    const chunks: string[] = [];
+    for (const f of list) {
+      if (f.text) {
+        chunks.push(`附件 \`${f.name}\`:\n\`\`\`\n${f.text}\n\`\`\``);
+      } else {
+        chunks.push(
+          `附件 \`${f.name}\` (${f.mimeType || "file"}${f.path ? `，路径: ${f.path}` : ""}，${formatBytes(f.size)}) — 请按需读取该文件。`,
+        );
+      }
+    }
+    return chunks.join("\n\n");
+  };
+
   const submit = async () => {
     if (sending) return;
     const trimmed = text.trim();
-    if (!trimmed && images.length === 0) return;
-    if (busy && queueMode === "steer" && !trimmed) return;
+    const fileContext = composeFileContext(files);
+    if (!trimmed && images.length === 0 && !fileContext) return;
+    if (busy && queueMode === "steer" && !trimmed && !fileContext) return;
     if (!trimmed && images.length > 0 && busy && queueMode === "steer") {
       toastError("插话仅支持文本");
       return;
     }
+    const body = trimmed || (images.length ? "请检查附件中的图片。" : "");
+    const payloadText = [body, fileContext].filter(Boolean).join("\n\n");
     const payload: PromptRequest = {
-      text: trimmed,
+      text: payloadText,
       images: images.length ? images : undefined,
       queueMode: busy ? (queueMode === "steer" ? "steer" : "enqueue") : undefined,
     };
@@ -482,6 +592,7 @@ export function Composer(props: ComposerProps) {
       if (result === false) return;
       setText("");
       setImages([]);
+      setFiles([]);
       setMention(null);
       try {
         localStorage.removeItem(draftKey);
@@ -534,6 +645,12 @@ export function Composer(props: ComposerProps) {
   };
 
   const menuOpenCount = mention?.kind === "file" ? fileMatches.length : slashMatches.length;
+  const contextWindow = selectedModelInfo?.context_window || 0;
+  const ctxTokens = contextTokens || 0;
+  const contextPct = contextWindow > 0 && ctxTokens > 0 ? Math.min(100, Math.round((ctxTokens / contextWindow) * 100)) : 0;
+  const env = draftEnv || "local";
+  const canPickEnv = !sessionId && Boolean(repoInfo);
+  const branchOptions = repoInfo?.branches || [];
 
   return (
     <div ref={rootRef} className={cx("composer", hero && "composer-hero", busy && "is-busy")}>
@@ -552,7 +669,26 @@ export function Composer(props: ComposerProps) {
               </button>
             </div>
           ))}
-          <span className="composer-attachments-count">{images.length}/4</span>
+          {images.length > 0 && <span className="composer-attachments-count">{images.length}/4</span>}
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="composer-files">
+          {files.map((f, i) => (
+            <span key={`${f.name}-${i}`} className="composer-file-chip" title={f.path || f.name}>
+              <FileText size={12} />
+              <span className="composer-file-name truncate">{f.name}</span>
+              <span className="composer-file-size">{formatBytes(f.size)}</span>
+              <button
+                type="button"
+                aria-label="移除附件"
+                className="composer-file-remove"
+                onClick={() => setFiles((prev) => prev.filter((_, idx) => idx !== i))}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
         </div>
       )}
 
@@ -636,13 +772,104 @@ export function Composer(props: ComposerProps) {
           <button
             type="button"
             className="composer-tool icon-only"
-            title="附加图片（最多 4 张）"
-            aria-label="附加图片"
-            onClick={() => void pickImages()}
-            disabled={images.length >= 4}
+            title="添加附件（图片、PDF 与文件）"
+            aria-label="添加附件"
+            onClick={() => void pickAttachments()}
+            disabled={images.length >= 4 && files.length >= 6}
           >
             <Paperclip size={15} />
           </button>
+
+          {canPickEnv && (
+            <div className="composer-tool-wrap">
+              <button
+                type="button"
+                className={cx("composer-tool composer-env-tool", openMenu === "env" && "open", env === "worktree" && "is-worktree")}
+                title="运行环境"
+                onClick={() => setOpenMenu(openMenu === "env" ? null : "env")}
+              >
+                {env === "worktree" ? <GitFork size={14} /> : <Laptop size={14} />}
+                <span className="composer-tool-label">{env === "worktree" ? "工作树" : "本地"}</span>
+                <ChevronDown size={12} />
+              </button>
+              {openMenu === "env" && (
+                <div className="composer-popover composer-menu composer-menu-env">
+                  <button
+                    type="button"
+                    className={cx("composer-menu-item", env === "local" && "selected")}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      if (env !== "local") onSelectDraftEnv?.("local");
+                    }}
+                  >
+                    <span className="composer-mode-icon"><Laptop size={14} /></span>
+                    <div className="composer-menu-item-main">
+                      <span className="composer-menu-item-title">本地</span>
+                      <span className="composer-menu-item-sub">直接在当前工作区中运行</span>
+                    </div>
+                    {env === "local" && <Check size={14} className="composer-check" />}
+                  </button>
+                  <button
+                    type="button"
+                    className={cx("composer-menu-item", env === "worktree" && "selected")}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      if (env !== "worktree") onSelectDraftEnv?.("worktree", draftBaseBranch || repoInfo?.current || undefined);
+                    }}
+                  >
+                    <span className="composer-mode-icon"><GitFork size={14} /></span>
+                    <div className="composer-menu-item-main">
+                      <span className="composer-menu-item-title">工作树</span>
+                      <span className="composer-menu-item-sub">
+                        从 {draftBaseBranch || repoInfo?.current || "HEAD"} 创建隔离分支与工作树，避免影响当前检出
+                      </span>
+                    </div>
+                    {env === "worktree" && <Check size={14} className="composer-check" />}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {canPickEnv && env === "worktree" && branchOptions.length > 0 && (
+            <div className="composer-tool-wrap">
+              <button
+                type="button"
+                className={cx("composer-tool composer-branch-tool", openMenu === "branch" && "open")}
+                title="选择工作树的基础分支"
+                onClick={() => setOpenMenu(openMenu === "branch" ? null : "branch")}
+              >
+                <GitBranch size={14} />
+                <span className="composer-tool-label">{draftBaseBranch || repoInfo?.current || "HEAD"}</span>
+                <ChevronDown size={12} />
+              </button>
+              {openMenu === "branch" && (
+                <div className="composer-popover composer-menu composer-menu-branch">
+                  <div className="composer-menu-label">基础分支</div>
+                  {branchOptions.map((b) => {
+                    const selected = (draftBaseBranch || repoInfo?.current || "") === b;
+                    return (
+                      <button
+                        type="button"
+                        key={b}
+                        className={cx("composer-menu-item", selected && "selected")}
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onSelectDraftBaseBranch?.(b);
+                        }}
+                      >
+                        <div className="composer-menu-item-main">
+                          <span className="composer-menu-item-title mono">{b}</span>
+                          {b === repoInfo?.current && <span className="composer-menu-item-sub">当前分支</span>}
+                        </div>
+                        {selected && <Check size={14} className="composer-check" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="composer-tool-wrap">
             <button
@@ -841,13 +1068,74 @@ export function Composer(props: ComposerProps) {
             className="composer-send"
             title={busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
             aria-label="发送"
-            disabled={sending || (!text.trim() && images.length === 0) || (busy && queueMode === "steer" && !text.trim())}
+            disabled={sending || (!text.trim() && images.length === 0 && files.length === 0) || (busy && queueMode === "steer" && !text.trim() && files.length === 0)}
             onClick={() => void submit()}
           >
             {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ArrowUp size={17} strokeWidth={2.4} />}
           </button>
         </div>
       </div>
+
+      {(contextWindow > 0 || usage) && (
+        <div className="composer-context">
+          <button
+            type="button"
+            className={cx("composer-context-btn", contextOpen && "open")}
+            onClick={() => setContextOpen((v) => !v)}
+            title="上下文占用（按最近模型步输入 token 估算）"
+            aria-expanded={contextOpen}
+          >
+            <Gauge size={12} />
+            <span className="composer-context-label">上下文</span>
+            <span className="composer-context-track" aria-hidden="true">
+              <span
+                className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
+                style={{ width: `${contextPct}%` }}
+              />
+            </span>
+            <span className="composer-context-pct mono">{contextWindow > 0 ? `${contextPct}%` : "—"}</span>
+            <span className="composer-context-raw mono">
+              {formatNumber(ctxTokens)}
+              {contextWindow > 0 ? ` / ${formatNumber(contextWindow)}` : ""}
+            </span>
+          </button>
+          {contextOpen && (
+            <div className="composer-popover composer-context-pop">
+              <div className="composer-context-pop-head">
+                <span>上下文占用</span>
+                <span className="mono">{contextPct}%</span>
+              </div>
+              <div className="composer-context-bar">
+                <span
+                  className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
+                  style={{ width: `${contextPct}%` }}
+                />
+              </div>
+              <div className="composer-context-rows">
+                <div><span>最近一步输入</span><span className="mono">{formatNumber(ctxTokens)} tokens</span></div>
+                <div><span>模型上下文窗口</span><span className="mono">{contextWindow > 0 ? `${formatNumber(contextWindow)} tokens` : "未知"}</span></div>
+                {usage && (
+                  <>
+                    <div><span>最近回合输出</span><span className="mono">{formatNumber(usage.output_tokens || 0)} tokens</span></div>
+                    {(usage.cache_read_tokens || 0) > 0 && (
+                      <div><span>缓存读取</span><span className="mono">{formatNumber(usage.cache_read_tokens)} tokens</span></div>
+                    )}
+                    {(usage.cache_write_tokens || 0) > 0 && (
+                      <div><span>缓存写入</span><span className="mono">{formatNumber(usage.cache_write_tokens)} tokens</span></div>
+                    )}
+                    {(usage.cost_usd || 0) > 0 && (
+                      <div><span>最近回合费用</span><span className="mono">{formatCost(usage.cost_usd)}</span></div>
+                    )}
+                  </>
+                )}
+              </div>
+              <div className="composer-context-note">
+                占用按最近一次模型步的输入 token 近似；精确分类明细待 Mote 内核提供。
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

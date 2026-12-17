@@ -90,6 +90,14 @@ export interface ChatViewProps {
   onOpenSettings: (tab?: string) => void;
   onTrust: () => void;
   onOpenPanel: (tab: "context" | "changes" | "files" | "artifacts" | "agents") => void;
+  injectText?: string;
+  injectNonce?: number;
+  onApprovePlan?: (plan: PlanItem[], note?: string) => void;
+  onPlanChange?: (plan: PlanItem[]) => void;
+  draftEnv?: "local" | "worktree";
+  draftBaseBranch?: string;
+  onSelectDraftEnv?: (env: "local" | "worktree", baseBranch?: string) => void;
+  onSelectDraftBaseBranch?: (branch: string) => void;
 }
 
 function useElapsed(startedAt: number | undefined, active: boolean): number {
@@ -271,7 +279,15 @@ function AssistantTurn({
   );
 }
 
-function PlanStrip({ plan }: { plan: PlanItem[] }) {
+function PlanStrip({
+  plan,
+  onApprove,
+  busy,
+}: {
+  plan: PlanItem[];
+  onApprove?: () => void;
+  busy?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   if (!plan.length) return null;
   const done = plan.filter((p) => p.status === "completed").length;
@@ -279,6 +295,7 @@ function PlanStrip({ plan }: { plan: PlanItem[] }) {
   const pct = Math.round((done / plan.length) * 100);
   return (
     <div className={cx("plan-strip", open && "open")}>
+      <div className="plan-strip-row">
       <button type="button" className="plan-strip-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <span className="plan-strip-badge">
           <CheckCircle2 size={14} />
@@ -293,6 +310,18 @@ function PlanStrip({ plan }: { plan: PlanItem[] }) {
         </span>
         <ChevronDown size={14} className="plan-strip-chevron" />
       </button>
+      {onApprove && (
+        <button
+          type="button"
+          className="plan-strip-approve"
+          disabled={busy}
+          title={busy ? "请等待当前回合结束后再开始实现" : "批准该计划并切换到自动模式开始实现"}
+          onClick={onApprove}
+        >
+          <CheckCircle2 size={13} /> 批准并实现
+        </button>
+      )}
+      </div>
       {open && (
         <div className="plan-strip-body">
           {plan.map((step, i) => {
@@ -373,6 +402,14 @@ export function ChatView(props: ChatViewProps) {
     onOpenSettings,
     onTrust,
     onOpenPanel,
+    injectText,
+    injectNonce,
+    onApprovePlan,
+    onPlanChange: _onPlanChange,
+    draftEnv,
+    draftBaseBranch,
+    onSelectDraftEnv,
+    onSelectDraftBaseBranch,
   } = props;
 
   const [prefill, setPrefill] = useState("");
@@ -519,6 +556,14 @@ export function ChatView(props: ChatViewProps) {
       prefill={prefill}
       prefillNonce={prefillNonce}
       hero={draft}
+      usage={rt?.usage || rt?.streamingUsage || null}
+      contextTokens={rt?.lastStepInput || rt?.usage?.input_tokens || undefined}
+      injectText={injectText}
+      injectNonce={injectNonce}
+      draftEnv={draftEnv}
+      draftBaseBranch={draftBaseBranch}
+      onSelectDraftEnv={onSelectDraftEnv}
+      onSelectDraftBaseBranch={onSelectDraftBaseBranch}
       onSend={async (req) => {
         forceScroll.current = true;
         return onSend(req);
@@ -835,7 +880,13 @@ export function ChatView(props: ChatViewProps) {
 
       <div className="chat-dock">
         <div className="chat-dock-inner">
-          {rt.plan.length > 0 && <PlanStrip plan={rt.plan} />}
+          {rt.plan.length > 0 && (
+            <PlanStrip
+              plan={rt.plan}
+              busy={busy}
+              onApprove={onApprovePlan && (mode || "auto") === "plan" ? () => onApprovePlan(rt.plan) : undefined}
+            />
+          )}
           {queueItems.length > 0 && (
             <div className="queue-tray">
               <div className="queue-head">

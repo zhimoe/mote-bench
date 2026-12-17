@@ -78,6 +78,9 @@ export interface RuntimeState {
   connectionMessage?: string;
   usage?: Usage | null;
   streamingUsage?: Usage | null;
+  // Input tokens reported by the most recent model step (approximates current
+  // context occupancy for the composer context meter).
+  lastStepInput?: number;
   lastStopReason?: string;
   lastError?: string;
   lastDurationMs?: number;
@@ -374,6 +377,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
       break;
     }
     case "usage": {
+      next.lastStepInput = asNumber(p.input_tokens);
       const prev = rt.streamingUsage || {};
       const totalCost = typeof p.total_cost === "number" ? p.total_cost : asNumber(prev.cost_usd) + asNumber(p.cost_usd);
       next.streamingUsage = {

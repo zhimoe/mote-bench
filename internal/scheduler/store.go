@@ -17,6 +17,15 @@ import (
 	"github.com/zhimoe/mote-desk/internal/agent"
 )
 
+// RunRecord is one entry in a task's run history.
+type RunRecord struct {
+	StartedAt  int64  `json:"startedAt"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Status     string `json:"status"` // "ok" | "error"
+	Error      string `json:"error,omitempty"`
+	SessionID  string `json:"sessionId,omitempty"`
+}
+
 // Task describes a recurring scheduled Pi prompt.
 type Task struct {
 	ID            string         `json:"id"`
@@ -25,6 +34,7 @@ type Task struct {
 	Prompt        string         `json:"prompt"`
 	Cron          string         `json:"cron"`
 	Model         agent.ModelRef `json:"model,omitzero"`
+	Skill         string         `json:"skill,omitempty"`
 	Enabled       bool           `json:"enabled"`
 	ReuseSession  bool           `json:"reuseSession,omitzero"`
 	SessionID     string         `json:"sessionId,omitempty"`
@@ -34,6 +44,7 @@ type Task struct {
 	LastSessionID string         `json:"lastSessionId,omitempty"`
 	NextRunAt     int64          `json:"nextRunAt,omitzero"`
 	CreatedAt     int64          `json:"createdAt,omitzero"`
+	History       []RunRecord    `json:"history,omitempty"`
 }
 
 // Runner executes a scheduled task and returns the session ID used.
@@ -125,6 +136,7 @@ func (s *Store) Save(task Task) (Task, error) {
 	task.Directory = strings.TrimSpace(task.Directory)
 	task.Prompt = strings.TrimSpace(task.Prompt)
 	task.Cron = strings.TrimSpace(task.Cron)
+	task.Skill = strings.TrimSpace(task.Skill)
 	if task.Name == "" {
 		return Task{}, errors.New("enter a schedule name")
 	}
@@ -159,6 +171,9 @@ func (s *Store) Save(task Task) (Task, error) {
 		}
 		if task.SessionID == "" && task.ReuseSession {
 			task.SessionID = existing.SessionID
+		}
+		if len(task.History) == 0 {
+			task.History = existing.History
 		}
 	} else {
 		task.CreatedAt = now.UnixMilli()
@@ -273,6 +288,7 @@ func (s *Store) tick(ctx context.Context) {
 }
 
 func (s *Store) execute(ctx context.Context, task Task) {
+	started := s.now()
 	var sessionID string
 	var runErr error
 	if s.runner != nil {
@@ -283,19 +299,28 @@ func (s *Store) execute(ctx context.Context, task Task) {
 	s.mu.Lock()
 	delete(s.running, task.ID)
 	if current, ok := s.tasks[task.ID]; ok {
-		current.LastRunAt = s.now().UnixMilli()
+		finished := s.now()
+		current.LastRunAt = finished.UnixMilli()
 		if sessionID != "" {
 			current.LastSessionID = sessionID
 			if current.ReuseSession {
 				current.SessionID = sessionID
 			}
 		}
+		record := RunRecord{StartedAt: started.UnixMilli(), DurationMs: finished.Sub(started).Milliseconds(), SessionID: sessionID}
 		if runErr != nil {
 			current.LastStatus = "error"
 			current.LastError = runErr.Error()
+			record.Status = "error"
+			record.Error = runErr.Error()
 		} else {
 			current.LastStatus = "ok"
 			current.LastError = ""
+			record.Status = "ok"
+		}
+		current.History = append(current.History, record)
+		if len(current.History) > 20 {
+			current.History = current.History[len(current.History)-20:]
 		}
 		s.tasks[task.ID] = current
 		_ = s.saveLocked()

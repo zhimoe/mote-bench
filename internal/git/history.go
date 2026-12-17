@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ type Repository struct {
 	Branches []string   `json:"branches"`
 	Remotes  []string   `json:"remotes"`
 	History  []Revision `json:"history"`
+	Upstream string     `json:"upstream,omitempty"`
+	Ahead    int        `json:"ahead"`
+	Behind   int        `json:"behind"`
 }
 
 func Remotes(ctx context.Context, dir string) []string {
@@ -35,6 +39,16 @@ func Inspect(ctx context.Context, dir string) (Repository, error) {
 	}
 	r := Repository{Branches: strings.Fields(branches), Remotes: Remotes(ctx, dir)}
 	r.Current, _ = run(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
+	r.Upstream, _ = run(ctx, dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	if r.Upstream != "" {
+		if counts, cerr := run(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}"); cerr == nil {
+			fields := strings.Fields(counts)
+			if len(fields) == 2 {
+				r.Ahead, _ = strconv.Atoi(fields[0])
+				r.Behind, _ = strconv.Atoi(fields[1])
+			}
+		}
+	}
 	r.Head, err = run(ctx, dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		if r.Current != "" {

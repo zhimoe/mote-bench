@@ -26,6 +26,9 @@ export interface RightPanelProps {
   onClose: () => void;
   onChanged?: () => void;
   onOpenSession?: (session: Session) => void;
+  onInjectText?: (text: string) => void;
+  onPlanChange?: (plan: PlanItem[]) => void;
+  onApprovePlan?: (plan: PlanItem[], note?: string) => void;
 }
 
 interface TabDef {
@@ -55,6 +58,9 @@ export function RightPanel({
   onClose,
   onChanged,
   onOpenSession,
+  onInjectText,
+  onPlanChange,
+  onApprovePlan,
 }: RightPanelProps): JSX.Element {
   const sessionId = session?.id || "";
 
@@ -186,6 +192,8 @@ export function RightPanel({
                   busy={busy}
                   onChanged={handleChanged}
                   onOpenSession={onOpenSession}
+                  onPlanChange={onPlanChange}
+                  onApprovePlan={onApprovePlan}
                 />
               )}
               {t.id === "changes" && (
@@ -195,10 +203,11 @@ export function RightPanel({
                   sessionState={sessionState}
                   busy={busy}
                   onChanged={handleChanged}
+                  onInjectText={onInjectText}
                 />
               )}
               {t.id === "files" && (
-                <FilesPanel dir={dir} session={session} onChanged={handleChanged} />
+                <FilesPanel dir={dir} session={session} onChanged={handleChanged} onInjectText={onInjectText} />
               )}
               {t.id === "artifacts" && (
                 <ArtifactsPanel

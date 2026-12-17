@@ -98,15 +98,31 @@ func DirtyCount(ctx context.Context, dir string) (int, error) {
 
 // AddWorktree creates a working tree at path on a new branch based on HEAD.
 func AddWorktree(ctx context.Context, repo, path, branch string) error {
+	return AddWorktreeFrom(ctx, repo, path, branch, "")
+}
+
+// AddWorktreeFrom creates a working tree at path on a new branch based on base
+// (a local branch name or commit); an empty base uses HEAD.
+func AddWorktreeFrom(ctx context.Context, repo, path, branch, base string) error {
 	if _, err := os.Stat(path); err == nil {
 		return errors.New("worktree path already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	start := "HEAD"
+	if b := strings.TrimSpace(base); b != "" {
+		if strings.HasPrefix(b, "-") || strings.ContainsAny(b, " \t\n") {
+			return errors.New("invalid base branch")
+		}
+		if _, err := run(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b+"^{commit}"); err != nil {
+			return fmt.Errorf("base branch %q does not exist", b)
+		}
+		start = b
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if _, err := run(ctx, repo, "worktree", "add", "-b", branch, path, "HEAD"); err != nil {
+	if _, err := run(ctx, repo, "worktree", "add", "-b", branch, path, start); err != nil {
 		return err
 	}
 	return nil

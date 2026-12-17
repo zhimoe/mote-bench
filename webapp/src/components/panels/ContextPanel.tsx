@@ -16,6 +16,7 @@ import {
   Loader2,
   Minimize2,
   MinusCircle,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -71,6 +72,8 @@ export interface ContextPanelProps {
   busy: boolean;
   onChanged?: () => void;
   onOpenSession?: (session: Session) => void;
+  onPlanChange?: (plan: PlanItem[]) => void;
+  onApprovePlan?: (plan: PlanItem[], note?: string) => void;
 }
 
 type PlanKey = "completed" | "in_progress" | "failed" | "skipped" | "pending";
@@ -120,6 +123,8 @@ export function ContextPanel({
   busy,
   onChanged,
   onOpenSession,
+  onPlanChange,
+  onApprovePlan,
 }: ContextPanelProps): JSX.Element {
   const sessionId = session?.id || "";
 
@@ -137,6 +142,10 @@ export function ContextPanel({
   const [cpModal, setCpModal] = useState<{ checkpoint: Checkpoint; preview: CheckpointPreview } | null>(null);
   const [cpPreviewId, setCpPreviewId] = useState<string | null>(null);
   const [cpModalBusy, setCpModalBusy] = useState(false);
+
+  const [planDraft, setPlanDraft] = useState<PlanItem[] | null>(null);
+  const [planNote, setPlanNote] = useState("");
+  const [planBusy, setPlanBusy] = useState(false);
 
   const reqSeq = useRef(0);
 
@@ -370,6 +379,64 @@ export function ContextPanel({
       toastError(e, "无法恢复检查点");
     } finally {
       setCpModalBusy(false);
+    }
+  };
+
+  /* -------------------------------------------------------------------- plan */
+
+  const planMarkdown = (items: PlanItem[], title?: string): string => {
+    const lines = [`# ${title || "计划"}`, ""];
+    for (const item of items) {
+      const k = planKey(item.status);
+      const box = k === "completed" ? "x" : k === "in_progress" ? "~" : k === "failed" ? "!" : k === "skipped" ? "-" : " ";
+      lines.push(`- [${box}] ${item.title || "未命名步骤"}`);
+    }
+    return lines.join("\n") + "\n";
+  };
+
+  const startEditPlan = () => {
+    setPlanDraft(planItems.map((p) => ({ ...p })));
+    setPlanNote("");
+  };
+
+  const savePlanEdits = () => {
+    if (!planDraft) return;
+    const cleaned = planDraft
+      .map((p) => ({ ...p, title: (p.title || "").trim() }))
+      .filter((p) => p.title.length > 0);
+    onPlanChange?.(cleaned);
+    setPlanDraft(null);
+    toast("计划已更新", "success");
+  };
+
+  const exportPlan = async () => {
+    if (planBusy) return;
+    setPlanBusy(true);
+    try {
+      const path = await call("SaveTextFile", `${session?.title || "plan"}-计划.md`, planMarkdown(planItems, session?.title));
+      if (path) toast(`计划已导出到 ${path}`, "success");
+    } catch (e) {
+      toastError(e, "无法导出计划");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const approvePlanFromPanel = async () => {
+    if (!onApprovePlan || planBusy) return;
+    const items = planDraft
+      ? planDraft.map((p) => ({ ...p, title: (p.title || "").trim() })).filter((p) => p.title.length > 0)
+      : planItems;
+    if (items.length === 0) return;
+    setPlanBusy(true);
+    try {
+      if (planDraft) {
+        onPlanChange?.(items);
+        setPlanDraft(null);
+      }
+      await onApprovePlan(items, planNote.trim() || undefined);
+    } finally {
+      setPlanBusy(false);
     }
   };
 
@@ -645,11 +712,31 @@ export function ContextPanel({
                 icon={<ListChecks size={14} />}
                 title="计划"
                 right={
-                  planTotal > 0 ? (
-                    <span className="ctx-plan-count mono">
-                      {planDone} / {planTotal}
-                    </span>
-                  ) : undefined
+                  <div className="ctx-plan-actions">
+                    {planTotal > 0 && (
+                      <span className="ctx-plan-count mono">
+                        {planDone} / {planTotal}
+                      </span>
+                    )}
+                    {planTotal > 0 && (
+                      <Button size="sm" variant="ghost" disabled={planBusy} title="导出计划为 Markdown" onClick={() => void exportPlan()}>
+                        {planBusy ? <Spinner /> : <FileDown size={13} />}
+                        导出
+                      </Button>
+                    )}
+                    {onPlanChange && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isBusy || planTotal === 0}
+                        title="编辑计划步骤"
+                        onClick={startEditPlan}
+                      >
+                        <Pencil size={13} />
+                        编辑
+                      </Button>
+                    )}
+                  </div>
                 }
               />
               {planTotal === 0 ? (
@@ -688,6 +775,20 @@ export function ContextPanel({
                     })}
                   </ul>
                 </>
+              )}
+              {planTotal > 0 && onApprovePlan && (permissionMode || "auto") === "plan" && (
+                <div className="ctx-plan-approve-row">
+                  <span className="ctx-plan-approve-hint">在计划模式下审批后自动切回自动模式并开始实现。</span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={isBusy || planBusy}
+                    onClick={() => void approvePlanFromPanel()}
+                  >
+                    {planBusy ? <Spinner /> : <CheckCircle2 size={13} />}
+                    批准并开始实现
+                  </Button>
+                </div>
               )}
             </section>
 
@@ -902,6 +1003,114 @@ export function ContextPanel({
               快照版本{" "}
               <code className="mono">{cpModal.preview.revision ? cpModal.preview.revision.slice(0, 12) : "—"}</code>
             </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={planDraft !== null}
+        onClose={() => setPlanDraft(null)}
+        title="编辑计划"
+        subtitle="修改步骤标题与状态，或将计划发回给智能体开始实现。"
+        icon={<ListChecks size={16} />}
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPlanDraft(null)}>
+              取消
+            </Button>
+            {(permissionMode || "auto") === "plan" && onApprovePlan && (
+              <Button
+                variant="soft"
+                disabled={planBusy || isBusy || !planDraft?.some((p) => p.title.trim())}
+                onClick={() => void approvePlanFromPanel()}
+              >
+                <CheckCircle2 size={13} /> 批准并实现
+              </Button>
+            )}
+            <Button variant="primary" onClick={savePlanEdits}>
+              保存计划
+            </Button>
+          </>
+        }
+      >
+        {planDraft && (
+          <div className="ctx-plan-editor">
+            <div className="ctx-plan-edit-list">
+              {planDraft.map((item, idx) => (
+                <div key={item.id || idx} className="ctx-plan-edit-row">
+                  <span className="ctx-plan-edit-no mono">{idx + 1}</span>
+                  <input
+                    className="input input-sm"
+                    value={item.title}
+                    placeholder="步骤标题"
+                    onChange={(e) =>
+                      setPlanDraft((prev) => (prev ? prev.map((p, i) => (i === idx ? { ...p, title: e.target.value } : p)) : prev))
+                    }
+                  />
+                  <select
+                    className="select select-sm ctx-plan-edit-status"
+                    value={planKey(item.status)}
+                    onChange={(e) =>
+                      setPlanDraft((prev) =>
+                        prev
+                          ? prev.map((p, i) =>
+                              i === idx
+                                ? {
+                                    ...p,
+                                    status:
+                                      e.target.value === "completed"
+                                        ? "completed"
+                                        : e.target.value === "in_progress"
+                                          ? "in_progress"
+                                          : e.target.value === "failed"
+                                            ? "failed"
+                                            : e.target.value === "skipped"
+                                              ? "skipped"
+                                              : "pending",
+                                  }
+                                : p,
+                            )
+                          : prev,
+                      )
+                    }
+                  >
+                    <option value="pending">待办</option>
+                    <option value="in_progress">进行中</option>
+                    <option value="completed">已完成</option>
+                    <option value="failed">失败</option>
+                    <option value="skipped">已跳过</option>
+                  </select>
+                  <IconButton
+                    size="sm"
+                    label="删除步骤"
+                    danger
+                    onClick={() => setPlanDraft((prev) => (prev ? prev.filter((_, i) => i !== idx) : prev))}
+                  >
+                    <Trash2 size={13} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+            <Button
+              size="sm"
+              variant="soft"
+              onClick={() => setPlanDraft((prev) => [...(prev || []), { id: `step-${Date.now()}`, title: "", status: "pending" }])}
+            >
+              <Plus size={13} /> 添加步骤
+            </Button>
+            {onApprovePlan && (permissionMode || "auto") === "plan" && (
+              <label className="ctx-plan-note">
+                <span className="ctx-meta-label">给智能体的补充说明（可选）</span>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={planNote}
+                  onChange={(e) => setPlanNote(e.target.value)}
+                  placeholder="例如：先写测试，优先处理核心路径…"
+                />
+              </label>
+            )}
           </div>
         )}
       </Modal>

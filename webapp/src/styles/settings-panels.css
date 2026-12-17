@@ -2980,3 +2980,248 @@
     padding-left: 38px;
   }
 }
+
+
+/* ------------------------------- memories -------------------------------- */
+
+.memory-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 15px;
+}
+
+.memory-input {
+  min-height: 74px;
+  resize: vertical;
+}
+
+.memory-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.memory-enable-row {
+  margin: 0;
+  padding: 0;
+}
+
+.memory-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-summary {
+  font-size: 11px;
+  color: var(--faint);
+  padding: 0 2px;
+}
+
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+}
+
+.memory-card.is-disabled {
+  opacity: 0.68;
+}
+
+.memory-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-card-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.memory-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* ----------------------------- skills commands ---------------------------- */
+
+.skills-cmd-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.skills-cmd-toolbar-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+/* -------------------------------- mcp inspect ----------------------------- */
+
+.mcp-inspect {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcp-inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mcp-inspect-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-faint);
+  background: var(--surface-2);
+}
+
+.mcp-inspect-grid span {
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.mcp-inspect-grid strong {
+  font-size: 12px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mcp-inspect-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mcp-inspect-label {
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.mcp-inspect-cmd pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.mcp-inspect-note {
+  font-size: 10.5px;
+  color: var(--faint);
+  line-height: 1.5;
+}
+
+/* ----------------------------- automation extras -------------------------- */
+
+.auto-skill-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.auto-history {
+  padding: 0 16px 8px;
+}
+
+.auto-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.auto-history-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.auto-history-chev {
+  transition: transform 140ms ease;
+}
+
+.auto-history-chev.open {
+  transform: rotate(180deg);
+}
+
+.auto-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-faint);
+  list-style: none;
+}
+
+.auto-history-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.auto-history-time,
+.auto-history-dur,
+.auto-history-session {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.auto-history-error {
+  flex: 1;
+  min-width: 0;
+  color: var(--red);
+}

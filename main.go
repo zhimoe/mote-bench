@@ -27,9 +27,10 @@ import (
 var assets embed.FS
 
 var (
-	imageDropEvent    = mygo.NewEvent[[]mote.ImageAttachment]("imageDrop")
-	terminalDataEvent = mygo.NewEvent[terminal.DataEvent]("terminalData")
-	terminalExitEvent = mygo.NewEvent[terminal.ExitEvent]("terminalExit")
+	imageDropEvent      = mygo.NewEvent[[]mote.ImageAttachment]("imageDrop")
+	attachmentDropEvent = mygo.NewEvent[[]PickedAttachment]("attachmentDrop")
+	terminalDataEvent   = mygo.NewEvent[terminal.DataEvent]("terminalData")
+	terminalExitEvent   = mygo.NewEvent[terminal.ExitEvent]("terminalExit")
 )
 
 func main() {
@@ -222,9 +223,24 @@ func main() {
 		desktop.attachWindow(win)
 		desktop.installTray(win)
 		win.OnFileDrop(func(event *mygo.FileDropEvent) {
-			items, err := desktop.attachFiles(context.Background(), event.Paths)
-			if err == nil && len(items) > 0 {
-				_ = imageDropEvent.Emit(win, items)
+			var images []mote.ImageAttachment
+			var files []PickedAttachment
+			for _, path := range event.Paths {
+				if _, ok := imageMime(path); ok {
+					if items, err := desktop.attachFiles(context.Background(), []string{path}); err == nil {
+						images = append(images, items...)
+					}
+					continue
+				}
+				if item, err := desktop.readAttachment(path); err == nil {
+					files = append(files, item)
+				}
+			}
+			if len(images) > 0 {
+				_ = imageDropEvent.Emit(win, images)
+			}
+			if len(files) > 0 {
+				_ = attachmentDropEvent.Emit(win, files)
 			}
 		})
 		mygo.App.OnActivate(func(hasVisibleWindows bool) {

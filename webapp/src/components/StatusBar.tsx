@@ -10,8 +10,11 @@ export function StatusBar({
   status,
   runtime,
   usage,
+  usageTurns,
+  worktree,
   moteState,
   onOpenChanges,
+  onOpenWorkspace,
   onOpenSettings,
 }: {
   workspaceName: string;
@@ -19,8 +22,11 @@ export function StatusBar({
   status: WorkspaceStatus | null;
   runtime: RuntimeState | null;
   usage?: Usage | null;
+  usageTurns?: number;
+  worktree?: boolean;
   moteState: MoteState | null;
   onOpenChanges: () => void;
+  onOpenWorkspace: () => void;
   onOpenSettings: () => void;
 }) {
   const inputTokens = usage?.input_tokens || 0;
@@ -37,11 +43,12 @@ export function StatusBar({
         <button
           type="button"
           className="statusbar-item statusbar-ws"
-          onClick={onOpenSettings}
-          title={workspaceDir ? `工作区：${workspaceDir}` : "工作区设置"}
+          onClick={onOpenWorkspace}
+          title={workspaceDir ? `切换工作区：${workspaceDir}` : "工作区"}
         >
           <span className="statusbar-ws-dot" />
           <span className="truncate">{workspaceName || "无工作区"}</span>
+          {worktree && <span className="statusbar-ws-tag">工作树</span>}
         </button>
         {status?.git && (
           <button type="button" className="statusbar-item" onClick={onOpenChanges} title="查看更改">
@@ -60,9 +67,10 @@ export function StatusBar({
         {hasUsage && (
           <span
             className="statusbar-item statusbar-usage"
-            title={`最近一轮用量：输入 ${formatNumber(inputTokens)} · 输出 ${formatNumber(outputTokens)}${cacheRead ? ` · 缓存读取 ${formatNumber(cacheRead)}` : ""}${cacheWrite ? ` · 缓存写入 ${formatNumber(cacheWrite)}` : ""}${(usage?.cost_usd || 0) > 0 ? ` · 费用 ${formatCost(usage?.cost_usd)}` : ""}`}
+            title={`本会话累计用量${usageTurns ? `（${usageTurns} 轮）` : ""}：输入 ${formatNumber(inputTokens)} · 输出 ${formatNumber(outputTokens)}${cacheRead ? ` · 缓存读取 ${formatNumber(cacheRead)}` : ""}${cacheWrite ? ` · 缓存写入 ${formatNumber(cacheWrite)}` : ""}${(usage?.cost_usd || 0) > 0 ? ` · 费用 ${formatCost(usage?.cost_usd)}` : ""}`}
           >
             <Gauge size={12} />
+            <span className="statusbar-usage-label">会话</span>
             <span className="mono">↑{formatNumber(inputTokens)} ↓{formatNumber(outputTokens)}</span>
             {(usage?.cost_usd || 0) > 0 && <span className="mono">{formatCost(usage?.cost_usd)}</span>}
           </span>

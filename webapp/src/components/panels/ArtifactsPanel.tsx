@@ -74,6 +74,38 @@ function isMarkdownName(name: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(name);
 }
 
+function dataUrlToBlobUrl(dataUrl: string): string {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return dataUrl;
+  const meta = dataUrl.slice(5, comma);
+  const mime = meta.split(";")[0] || "application/octet-stream";
+  const isBase64 = /;base64/i.test(meta);
+  const raw = dataUrl.slice(comma + 1);
+  if (!isBase64) return URL.createObjectURL(new Blob([decodeURIComponent(raw)], { type: mime }));
+  const bin = atob(raw);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+}
+
+function PdfPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
+  const [url, setUrl] = useState<string>("");
+  useEffect(() => {
+    let objectUrl = "";
+    try {
+      objectUrl = dataUrlToBlobUrl(dataUrl);
+      setUrl(objectUrl);
+    } catch {
+      setUrl(dataUrl);
+    }
+    return () => {
+      if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
+    };
+  }, [dataUrl]);
+  if (!url) return null;
+  return <iframe className="art-frame" src={url} title={name || "PDF 预览"} />;
+}
+
 function kindLabel(kind: string): string {
   const k = (kind || "").toLowerCase();
   if (k === "input") return "输入";
@@ -409,6 +441,19 @@ export function ArtifactsPanel({
                         重试
                       </Button>
                     </div>
+                  ) : previewData.data?.kind === "image" && previewData.data?.dataUrl ? (
+                    <div className="art-media">
+                      <img src={previewData.data.dataUrl} alt={previewName || "图片产物"} />
+                    </div>
+                  ) : previewData.data?.kind === "pdf" && previewData.data?.dataUrl ? (
+                    <PdfPreview dataUrl={previewData.data.dataUrl} name={previewName} />
+                  ) : previewData.data?.kind === "html" ? (
+                    <iframe
+                      className="art-frame art-html-frame"
+                      sandbox=""
+                      srcDoc={previewData.data.text || ""}
+                      title={previewName || "HTML 预览"}
+                    />
                   ) : previewData.data?.binary ? (
                     <EmptyState
                       icon={<File size={20} />}
@@ -428,7 +473,7 @@ export function ArtifactsPanel({
                           <Hint tone="warn">预览已截断 — 保存产物以查看完整内容。</Hint>
                         </div>
                       )}
-                      {isMarkdownName(previewName) ? (
+                      {previewData.data?.kind === "markdown" || isMarkdownName(previewName) ? (
                         <Markdown text={previewData.data?.text || ""} className="art-md" />
                       ) : (
                         <pre className="art-pre mono selectable">{previewData.data?.text || ""}</pre>

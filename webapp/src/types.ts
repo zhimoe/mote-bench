@@ -19,6 +19,9 @@ export interface WorkspaceStatus {
   trusted: boolean;
   projectConfig: boolean;
   projectFiles: string[];
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
 }
 
 export interface WorkspaceInfo extends Folder {
@@ -44,6 +47,16 @@ export interface ImageAttachment {
   mime_type: string;
   data: string;
   path?: string;
+}
+
+export interface PickedAttachment {
+  name: string;
+  mimeType: string;
+  size: number;
+  path?: string;
+  image?: boolean;
+  data?: string;
+  text?: string;
 }
 
 export interface ToolCall {
@@ -277,6 +290,8 @@ export interface ArtifactPreview {
   binary: boolean;
   truncated: boolean;
   size: number;
+  kind?: string;
+  dataUrl?: string;
 }
 
 export interface AgentReport {
@@ -334,6 +349,8 @@ export interface MCPServerStatus {
   transport: string;
   connected: boolean;
   tool_count: number;
+  oauth?: boolean;
+  auth_required?: boolean;
   error?: string;
 }
 
@@ -504,6 +521,8 @@ export interface MCPServer {
   deferred: boolean;
   required: boolean;
   timeoutSec: number;
+  oauth?: boolean;
+  oauthScopes?: string[];
 }
 
 export interface MCPServerView extends MCPServer {
@@ -511,6 +530,7 @@ export interface MCPServerView extends MCPServer {
   toolCount: number;
   statusError?: string;
   inRuntime: boolean;
+  authRequired?: boolean;
 }
 
 export interface MCPState {
@@ -564,6 +584,16 @@ export interface CustomCommandView {
   description: string;
   content: string;
   path: string;
+  scope?: string;
+  editable?: boolean;
+}
+
+export interface Memory {
+  id: string;
+  text: string;
+  enabled: boolean;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export interface BrowserStatus {
@@ -669,12 +699,46 @@ export interface Repository {
   branches: string[] | null;
   remotes: string[] | null;
   history: Revision[] | null;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+}
+
+export interface RangeChanges {
+  base: string;
+  changes: Diff[];
+}
+
+export interface PRCheck {
+  name: string;
+  status: string;
+  conclusion?: string;
+  url?: string;
+}
+
+export interface PRStatus {
+  available: boolean;
+  number?: number;
+  state?: string;
+  title?: string;
+  url?: string;
+  mergeStateStatus?: string;
+  checks: PRCheck[];
+  error?: string;
 }
 
 export interface ScheduleModel {
   provider: string;
   id: string;
   variant?: string;
+}
+
+export interface RunRecord {
+  startedAt: number;
+  durationMs?: number;
+  status: string;
+  error?: string;
+  sessionId?: string;
 }
 
 export interface Schedule {
@@ -684,6 +748,7 @@ export interface Schedule {
   prompt: string;
   cron: string;
   model?: ScheduleModel;
+  skill?: string;
   enabled: boolean;
   reuseSession?: boolean;
   sessionId?: string;
@@ -693,6 +758,7 @@ export interface Schedule {
   lastSessionId?: string;
   nextRunAt?: number;
   createdAt?: number;
+  history?: RunRecord[];
 }
 
 export interface SearchMatch {
