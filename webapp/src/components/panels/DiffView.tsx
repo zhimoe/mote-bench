@@ -119,15 +119,17 @@ export function DiffView({
   patch,
   file,
   className,
+  showFileHeader = true,
 }: {
   patch: string;
   file?: string;
   className?: string;
+  showFileHeader?: boolean;
 }): JSX.Element {
   const rows = useMemo(() => parseUnifiedDiff(patch || ""), [patch]);
   return (
     <div className={cx("diff-view", className)}>
-      {file && (
+      {file && showFileHeader && (
         <div className="diff-filehead">
           <span className="diff-filehead-dot" />
           <span className="diff-filehead-name mono truncate" title={file}>

@@ -906,26 +906,17 @@ body {
 }
 
 .tool-card {
-  background: var(--surface);
-  border-color: var(--border);
-  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  border-color: var(--border-faint);
+  border-radius: 10px;
 }
 
 .tool-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border);
 }
 
 .tool-card.tool-running {
-  border-color: var(--accent-line);
-}
-
-.tool-icon {
-  border-radius: 7px;
-  background: var(--surface-2);
-}
-
-.tool-head {
-  padding: 8px 10px;
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--border-faint));
 }
 
 .interaction-stack {

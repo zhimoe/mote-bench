@@ -945,6 +945,8 @@ select {
 }
 
 .spinner {
+  display: inline-block;
+  vertical-align: middle;
   width: 15px;
   height: 15px;
   border-radius: 50%;

@@ -63,18 +63,18 @@ const EXT_LANG: Record<string, string> = {
 };
 
 export function fileKind(name: string): string {
-  const base = name.split("/").pop() || name;
+  const base = name.split(/[\\/]/).pop() || name;
   if (base.startsWith(".") && base.lastIndexOf(".") === 0) return "cfg";
   const ext = base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
   return EXT_LANG[ext] || ext || "file";
 }
 
 export function basename(path: string): string {
-  return path.split("/").pop() || path;
+  return path.split(/[\\/]/).pop() || path;
 }
 
 export function dirname(path: string): string {
-  const i = path.lastIndexOf("/");
+  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return i < 0 ? "" : path.slice(0, i);
 }
 

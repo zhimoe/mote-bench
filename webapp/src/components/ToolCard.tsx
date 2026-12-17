@@ -165,9 +165,6 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
     setOpen((v) => !v);
   };
 
-  const hasBody = Boolean(output || argsJson);
-  const showArgsOnly = !output && Boolean(argsJson);
-
   return (
     <div className={cx("tool-card", `tool-${tool.status}`, isCommand && "tool-command-card", open && "open")}>
       <button type="button" className="tool-head" onClick={toggle} aria-expanded={open}>
@@ -185,7 +182,7 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
             <span className={cx("badge tool-risk", tool.risk === "exec" ? "badge-amber" : "badge-red")}>{tool.risk === "exec" ? "执行" : "写入"}</span>
           )}
           {running ? (
-            <span className="tool-running">
+            <span className="tool-running-pill">
               <span className="spinner" style={{ width: 12, height: 12 }} />
               <span>运行中</span>
             </span>
@@ -226,17 +223,15 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
               </span>
               等待输出…
             </div>
-          ) : null}
-          {showArgsOnly && (
-            <pre className="tool-args mono selectable">{argsJson}</pre>
+          ) : (
+            <div className="tool-empty">已完成，无输出。</div>
           )}
-          {!showArgsOnly && argsJson && !isCommand && (
+          {argsJson && !isCommand && (
             <details className="tool-args-details">
               <summary>参数</summary>
               <pre className="tool-args mono selectable">{argsJson}</pre>
             </details>
           )}
-          {!hasBody && !running && <div className="tool-empty">已完成，无输出。</div>}
         </div>
       )}
     </div>

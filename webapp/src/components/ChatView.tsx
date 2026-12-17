@@ -188,10 +188,8 @@ function UserMessage({
           </div>
         )}
         {entry.content && <div className="msg-user-text">{entry.content}</div>}
-        <div className="msg-user-meta">
-          <span>{clockTime(entry.createdAt)}</span>
-        </div>
       </div>
+      {entry.createdAt && <div className="msg-user-meta">{clockTime(entry.createdAt)}</div>}
       <div className="msg-user-actions">
         <button type="button" className="icon-btn sm" title="复制消息" aria-label="复制消息" onClick={onCopy}>
           <Copy size={13} />
@@ -215,7 +213,6 @@ function AssistantTurn({
   items,
   live,
   busy,
-  modelLabel,
   isStreamingLast,
   onCopy,
   onFork,
@@ -223,7 +220,6 @@ function AssistantTurn({
   items: TurnDisplayItem[];
   live?: boolean;
   busy?: boolean;
-  modelLabel?: string;
   isStreamingLast?: boolean;
   onCopy: () => void;
   onFork?: () => void;
@@ -237,7 +233,6 @@ function AssistantTurn({
       <div className="assistant-main">
         <div className="assistant-head">
           <span className="assistant-name">Mote</span>
-          {modelLabel && <span className="assistant-model">{modelLabel}</span>}
         </div>
         <div className="assistant-items">
           {items.map((item, i) => {
@@ -607,7 +602,6 @@ export function ChatView(props: ChatViewProps) {
   const needsTrust = Boolean(workspaceStatus?.projectConfig && !workspaceStatus?.trusted);
   const sessionTitle = session?.title || findSessionTitle([], sessionId);
   const isEmpty = timeline.length === 0 && pendingUsers.length === 0 && (rt.segments || []).length === 0 && !busy;
-  const modelLabel = rt.model?.model || session?.model || "";
   const queueItems = [...(rt.queue.steering || []), ...(rt.queue.followup || [])];
 
   return (
@@ -660,7 +654,6 @@ export function ChatView(props: ChatViewProps) {
                 <AssistantTurn
                   key={entry.id}
                   items={entry.items}
-                  modelLabel={modelLabel}
                   onCopy={() => handleCopy(textParts.join("\n\n"))}
                   onFork={entry.messageId ? () => void handleFork(entry.messageId!) : undefined}
                 />
@@ -703,7 +696,6 @@ export function ChatView(props: ChatViewProps) {
               <div className="assistant-main">
                 <div className="assistant-head">
                   <span className="assistant-name">Mote</span>
-                  {modelLabel && <span className="assistant-model">{modelLabel}</span>}
                   {busy && (
                     <span className="assistant-live-badge">
                       <span className="pulse-dot" /> 实时

@@ -661,6 +661,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                       patch={selected.patch || ""}
                       file={selected.file}
                       className="chg-diff-view"
+                      showFileHeader={false}
                     />
 
                     {hunksLoading && (
@@ -867,15 +868,6 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
 
                 {selectedSession && selectedSessionMeta && (
                   <div className="chg-detail">
-                    <div className="chg-detail-head">
-                      <span className={cx("chg-st", `is-${selectedSessionMeta.key}`)} title={selectedSessionMeta.label}>
-                        {selectedSessionMeta.letter}
-                      </span>
-                      <span className="chg-detail-name mono truncate" title={selectedSession.path}>
-                        {selectedSession.path}
-                      </span>
-                      <DiffStat additions={selectedSession.additions} deletions={selectedSession.deletions} />
-                    </div>
                     {selectedSession.binary ? (
                       <div className="chg-diff-empty">二进制文件 — 无法预览文本差异。</div>
                     ) : (
@@ -887,6 +879,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged }: Ch
                           patch={selectedSession.patch || ""}
                           file={selectedSession.path}
                           className="chg-diff-view"
+                          showFileHeader={false}
                         />
                       </>
                     )}
