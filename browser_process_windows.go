@@ -5,7 +5,10 @@ package main
 import (
 	"os/exec"
 	"strconv"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func startDedicatedProcess(cmd *exec.Cmd) error {
@@ -17,11 +20,17 @@ func terminateDedicatedProcess(cmd *exec.Cmd, done <-chan struct{}, timeout time
 		return
 	}
 	pid := strconv.Itoa(cmd.Process.Pid)
-	_ = exec.Command("taskkill", "/PID", pid).Run()
+	_ = runHidden("taskkill", "/PID", pid)
 	select {
 	case <-done:
 		return
 	case <-time.After(timeout):
 	}
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", pid).Run()
+	_ = runHidden("taskkill", "/T", "/F", "/PID", pid)
+}
+
+func runHidden(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd.Run()
 }

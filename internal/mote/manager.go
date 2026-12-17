@@ -305,7 +305,9 @@ func fileExists(path string) bool {
 func binaryVersion(ctx context.Context, path string) string {
 	vctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(vctx, path, "--version").Output()
+	cmd := exec.CommandContext(vctx, path, "--version")
+	hideConsole(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -596,6 +598,7 @@ func startServer(ctx context.Context, dir string, info BinaryInfo, extraEnv func
 		args = append(args, "--trust")
 	}
 	cmd := exec.Command(info.Path, args...)
+	hideConsole(cmd)
 	cmd.Dir = dir
 	cmd.Env = mergeEnv(os.Environ(), func() []string {
 		if extraEnv != nil {
