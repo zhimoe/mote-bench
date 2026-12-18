@@ -85,12 +85,19 @@ function hunkTitle(patch: string): string {
   return line || "更改块";
 }
 
+// Repository metadata (branches, recent history) is workspace-scoped and
+// comparatively expensive; keep it across session switches and refresh it in
+// the background.
+const repoCache = new Map<string, Repository>();
+
 export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onInjectText }: ChangesPanelProps): JSX.Element {
   const sessionId = session?.id || "";
   const isBusy = busy || !!sessionState?.busy;
 
+  const scopeKey = `${dir}\u0000${sessionId}`;
   const [view, setView] = useState<ChangesView>("tree");
-  const [changeSet, setChangeSet] = useState<ChangeSet | null>(null);
+  const [changeSetState, setChangeSet] = useState<{ scope: string; value: ChangeSet } | null>(null);
+  const changeSet = changeSetState && changeSetState.scope === scopeKey ? changeSetState.value : null;
   const [repo, setRepo] = useState<Repository | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -151,20 +158,36 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
     });
   }, []);
 
+  const repoSeq = useRef(0);
+  const loadRepo = useCallback(async () => {
+    if (!dir) return;
+    const seq = ++repoSeq.current;
+    const cached = repoCache.get(dir);
+    try {
+      const gh = await call("GitHistory", dir);
+      if (seq !== repoSeq.current) return;
+      if (gh) {
+        repoCache.set(dir, gh);
+        setRepo(gh);
+      } else if (!cached) {
+        setRepo(null);
+      }
+    } catch {
+      if (seq === repoSeq.current && !cached) setRepo(null);
+    }
+  }, [dir]);
+
   const load = useCallback(
     async (mode: "initial" | "refresh" | "silent" = "refresh") => {
       if (!dir) return;
       const seq = ++reqSeq.current;
       if (mode === "initial") setLoading(true);
       else if (mode === "refresh") setRefreshing(true);
+      if (mode !== "initial") void loadRepo();
       try {
-        const [cs, gh] = await Promise.all([
-          call("Changes", dir, sessionId),
-          call("GitHistory", dir).catch(() => null as Repository | null),
-        ]);
+        const cs = await call("Changes", dir, sessionId);
         if (seq !== reqSeq.current) return;
-        setChangeSet(cs);
-        setRepo(gh || null);
+        setChangeSet({ scope: `${dir}\u0000${sessionId}`, value: cs });
         setError(null);
         applySelection(cs);
         setChangeRev((v) => v + 1);
@@ -180,13 +203,23 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
         }
       }
     },
-    [dir, sessionId, applySelection],
+    [dir, sessionId, applySelection, loadRepo],
   );
+
+  // Workspace switch: show cached repo metadata immediately, then refresh in
+  // the background without blocking the change list.
+  useEffect(() => {
+    const cached = dir ? repoCache.get(dir) : undefined;
+    setRepo(cached || null);
+    void loadRepo();
+    return () => {
+      repoSeq.current += 1;
+    };
+  }, [dir, loadRepo]);
 
   // Reset and load whenever the workspace or session changes.
   useEffect(() => {
     setChangeSet(null);
-    setRepo(null);
     setSelectedFile(null);
     setSelectedSessionKey(null);
     setHunks(null);
@@ -584,7 +617,8 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
     },
   ];
 
-  const loadingInitial = loading && !changeSet && !error;
+  const scopeStale = changeSetState !== null && changeSetState.scope !== scopeKey;
+  const loadingInitial = (loading || scopeStale) && !changeSet && !error;
   const blockingError = !!error && !changeSet;
 
   return (

@@ -165,6 +165,7 @@ export interface DesktopApi {
   ListFiles(dir: string): Promise<string[]>;
   Reveal(dir: string, path: string): Promise<void>;
   Changes(dir: string, id: string): Promise<T.ChangeSet>;
+  ChangesSummary(dir: string, id: string): Promise<T.ChangeSummary>;
   SessionDiff(dir: string, id: string, messageId: string): Promise<T.SessionDiff>;
   Hunks(dir: string, file: string): Promise<T.Hunk[]>;
   ApplyHunk(dir: string, file: string, rev: string, index: number, revert: boolean): Promise<void>;

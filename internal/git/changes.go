@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -174,8 +175,23 @@ func untrackedPatch(dir, path string) (string, int) {
 	return truncatePatch(patch), len(lines)
 }
 
+// ChangeCount returns the number of uncommitted entries without computing
+// patch text. It is used for lightweight badge counts.
+func ChangeCount(ctx context.Context, dir string) (int, error) {
+	top, err := TopLevel(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	entries, err := statusEntries(ctx, top)
+	if err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
 // ChangeList lists the uncommitted changes of a repository, including
-// untracked files.
+// untracked files. Tracked patches are computed concurrently so switching
+// sessions in a repository with many edits stays responsive.
 func ChangeList(ctx context.Context, dir string) ([]Change, error) {
 	top, err := TopLevel(ctx, dir)
 	if err != nil {
@@ -189,20 +205,31 @@ func ChangeList(ctx context.Context, dir string) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	changes := make([]Change, 0, len(entries))
-	for _, entry := range entries {
+	changes := make([]Change, len(entries))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i, entry := range entries {
 		status, untracked := statusName(entry.code)
 		change := Change{File: filepath.ToSlash(entry.path), Status: status, Untracked: untracked}
 		if untracked {
 			change.Patch, change.Additions = untrackedPatch(top, entry.path)
-		} else {
+			changes[i] = change
+			continue
+		}
+		changes[i] = change
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, entry statusEntry, change Change) {
+			defer wg.Done()
+			defer func() { <-sem }()
 			change.Patch = patchFor(ctx, top, entry)
 			if stat, ok := stats[entry.path]; ok {
 				change.Additions, change.Deletions = stat.additions, stat.deletions
 			}
-		}
-		changes = append(changes, change)
+			changes[idx] = change
+		}(i, entry, change)
 	}
+	wg.Wait()
 	return changes, nil
 }
 

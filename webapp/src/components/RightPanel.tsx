@@ -74,29 +74,33 @@ export function RightPanel({
   const [changesBadge, setChangesBadge] = useState(0);
   const [artifactCount, setArtifactCount] = useState<number | null>(null);
   const badgeSeq = useRef(0);
+  const artifactSeq = useRef(0);
 
   const refreshBadges = useCallback(async () => {
     if (!dir) return;
     const seq = ++badgeSeq.current;
     try {
-      const cs = await call("Changes", dir, sessionId);
+      const cs = await call("ChangesSummary", dir, sessionId);
       if (seq !== badgeSeq.current) return;
-      const gitCount = cs.git ? (cs.changes || []).length : 0;
-      const sessCount = (cs.sessionChanges || []).length;
-      setChangesBadge(cs.git ? gitCount + sessCount : Math.max(sessCount, (cs.changes || []).length));
+      setChangesBadge(cs.git ? cs.changes + cs.sessionChanges : Math.max(cs.sessionChanges, cs.changes));
     } catch {
       /* badge counts are best-effort */
     }
   }, [dir, sessionId]);
 
   const refreshArtifactCount = useCallback(async () => {
+    const seq = ++artifactSeq.current;
     if (!dir || !sessionId) {
       setArtifactCount(null);
       return;
     }
     try {
       const items = await call("Artifacts", dir, sessionId);
-      setArtifactCount(Array.isArray(items) ? items.length : 0);
+      if (seq !== artifactSeq.current) return;
+      const outputs = (Array.isArray(items) ? items : []).filter(
+        (a) => (a.kind || "").toLowerCase() !== "input",
+      );
+      setArtifactCount(outputs.length);
     } catch {
       /* best-effort */
     }

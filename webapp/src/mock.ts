@@ -929,6 +929,14 @@ const handlers: Record<string, Handler> = {
       { snapshot_id: "sn3", message_id: "a2", path: "tests/palette.test.ts", status: "modified", additions: 12, deletions: 2, patch: `diff --git a/tests/palette.test.ts b/tests/palette.test.ts\n--- a/tests/palette.test.ts\n+++ b/tests/palette.test.ts\n@@ -1,7 +1,17 @@\n import { describe, expect, it } from "vitest";\n import { fuzzyMatch } from "../src/lib/fuzzy";\n \n describe("fuzzyMatch", () => {\n   it("matches subsequences and rewards word boundaries", () => {\n-    expect(fuzzyMatch("cp", "CommandPalette")).toBeTruthy();\n+    const result = fuzzyMatch("cp", "CommandPalette");\n+    expect(result).not.toBeNull();\n+    expect(result!.positions).toEqual([0, 7]);\n   });\n+\n+  it("returns null when characters are missing", () => {\n+    expect(fuzzyMatch("xyz", "CommandPalette")).toBeNull();\n+  });\n+\n+  it("prefers adjacent runs", () => {\n+    const a = fuzzyMatch("pal", "CommandPalette")!;\n+    const b = fuzzyMatch("pal", "p-a-l-e-t-t-e")!;\n+    expect(a.score).toBeGreaterThan(b.score);\n+  });\n });\n` },
     ],
   }),
+  ChangesSummary: (dir: string, id: string) => {
+    const cs = handlers.Changes(dir, id) as T.ChangeSet;
+    return {
+      git: Boolean(cs.git),
+      changes: (cs.changes || []).length,
+      sessionChanges: (cs.sessionChanges || []).length,
+    };
+  },
   SessionDiff: (_d: string, id: string) => ({ session_id: id, files: (handlers.Changes(_d, id) as T.ChangeSet).sessionChanges || [] }),
   Hunks: (_d: string, file: string) => {
     if (file !== "src/components/CommandPalette.tsx") return [];

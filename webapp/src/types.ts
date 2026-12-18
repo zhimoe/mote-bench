@@ -691,6 +691,13 @@ export interface ChangeSet {
   sessionChanges: FileDiff[] | null;
 }
 
+export interface ChangeSummary {
+  git: boolean;
+  changes: number;
+  sessionChanges: number;
+}
+
+
 export interface Hunk {
   revision: string;
   patch: string;

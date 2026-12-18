@@ -349,6 +349,39 @@ type ChangeSet struct {
 	SnapshotID     string          `json:"snapshotId,omitempty"`
 }
 
+// ChangeSummary is a lightweight change counter used for panel badges without
+// loading full diffs or repository history.
+type ChangeSummary struct {
+	Git            bool `json:"git"`
+	Changes        int  `json:"changes"`
+	SessionChanges int  `json:"sessionChanges"`
+}
+
+func (d *Desktop) ChangesSummary(ctx context.Context, dir, id string) (ChangeSummary, error) {
+	folder, err := d.folders.Get(dir)
+	if err != nil {
+		return ChangeSummary{}, err
+	}
+	var out ChangeSummary
+	if id != "" {
+		if srv := d.mote.Running(folder.Directory); srv != nil {
+			if diff, derr := srv.Client().Diff(ctx, id, ""); derr == nil {
+				out.SessionChanges = len(diff.Files)
+			}
+		}
+	}
+	count, err := git.ChangeCount(ctx, dir)
+	if err != nil {
+		if errors.Is(err, git.ErrNotRepository) {
+			return out, nil
+		}
+		return out, err
+	}
+	out.Git = true
+	out.Changes = count
+	return out, nil
+}
+
 func (d *Desktop) Changes(ctx context.Context, dir, id string) (ChangeSet, error) {
 	if _, err := d.folders.Get(dir); err != nil {
 		return ChangeSet{}, err
