@@ -8,7 +8,6 @@ import {
   ClipboardList,
   Cpu,
   FileCode2,
-  FileText,
   Gauge,
   GitBranch,
   GitFork,
@@ -23,6 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import { call } from "../bridge";
+import { attachmentLabel, isPdfAttachment } from "../lib/attachments";
 import { cx, formatBytes, formatCost, formatNumber } from "../lib/format";
 import type {
   CustomCommandView,
@@ -555,35 +555,20 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const composeFileContext = (list: PickedAttachment[]): string => {
-    const chunks: string[] = [];
-    for (const f of list) {
-      if (f.text) {
-        chunks.push(`附件 \`${f.name}\`:\n\`\`\`\n${f.text}\n\`\`\``);
-      } else {
-        chunks.push(
-          `附件 \`${f.name}\` (${f.mimeType || "file"}${f.path ? `，路径: ${f.path}` : ""}，${formatBytes(f.size)}) — 请按需读取该文件。`,
-        );
-      }
-    }
-    return chunks.join("\n\n");
-  };
-
   const submit = async () => {
     if (sending) return;
     const trimmed = text.trim();
-    const fileContext = composeFileContext(files);
-    if (!trimmed && images.length === 0 && !fileContext) return;
-    if (busy && queueMode === "steer" && !trimmed && !fileContext) return;
+    if (!trimmed && images.length === 0 && files.length === 0) return;
+    if (busy && queueMode === "steer" && !trimmed && files.length === 0) return;
     if (!trimmed && images.length > 0 && busy && queueMode === "steer") {
       toastError("插话仅支持文本");
       return;
     }
-    const body = trimmed || (images.length ? "请检查附件中的图片。" : "");
-    const payloadText = [body, fileContext].filter(Boolean).join("\n\n");
+    const body = trimmed || (files.length ? "请查看附件。" : images.length ? "请检查附件中的图片。" : "");
     const payload: PromptRequest = {
-      text: payloadText,
+      text: body,
       images: images.length ? images : undefined,
+      files: files.length ? files : undefined,
       queueMode: busy ? (queueMode === "steer" ? "steer" : "enqueue") : undefined,
     };
     setSending(true);
@@ -673,10 +658,14 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
       {files.length > 0 && (
-        <div className="composer-files">
+        <div className="composer-files" aria-label="附件列表">
           {files.map((f, i) => (
-            <span key={`${f.name}-${i}`} className="composer-file-chip" title={f.path || f.name}>
-              <FileText size={12} />
+            <span
+              key={`${f.name}-${i}`}
+              className={cx("composer-file-chip", isPdfAttachment(f) && "is-pdf")}
+              title={`${f.mimeType || "file"}${f.path ? ` · ${f.path}` : ""}`}
+            >
+              <span className="composer-file-glyph">{attachmentLabel(f)}</span>
               <span className="composer-file-name truncate">{f.name}</span>
               <span className="composer-file-size">{formatBytes(f.size)}</span>
               <button
@@ -1029,6 +1018,66 @@ export function Composer(props: ComposerProps) {
         </div>
 
         <div className="composer-actions">
+          {(contextWindow > 0 || usage) && (
+            <div className="composer-context">
+              <button
+                type="button"
+                className={cx("composer-context-btn", contextOpen && "open")}
+                onClick={() => setContextOpen((v) => !v)}
+                title="上下文占用（按最近模型步输入 token 估算）"
+                aria-expanded={contextOpen}
+              >
+                <Gauge size={13} />
+                <span className="composer-context-label">上下文</span>
+                <span className="composer-context-track" aria-hidden="true">
+                  <span
+                    className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
+                    style={{ width: `${contextPct}%` }}
+                  />
+                </span>
+                <span className="composer-context-pct mono">{contextWindow > 0 ? `${contextPct}%` : "—"}</span>
+                <span className="composer-context-raw mono">
+                  {formatNumber(ctxTokens)}
+                  {contextWindow > 0 ? ` / ${formatNumber(contextWindow)}` : ""}
+                </span>
+              </button>
+              {contextOpen && (
+                <div className="composer-popover composer-context-pop">
+                  <div className="composer-context-pop-head">
+                    <span>上下文占用</span>
+                    <span className="mono">{contextPct}%</span>
+                  </div>
+                  <div className="composer-context-bar">
+                    <span
+                      className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
+                      style={{ width: `${contextPct}%` }}
+                    />
+                  </div>
+                  <div className="composer-context-rows">
+                    <div><span>最近一步输入</span><span className="mono">{formatNumber(ctxTokens)} tokens</span></div>
+                    <div><span>模型上下文窗口</span><span className="mono">{contextWindow > 0 ? `${formatNumber(contextWindow)} tokens` : "未知"}</span></div>
+                    {usage && (
+                      <>
+                        <div><span>最近回合输出</span><span className="mono">{formatNumber(usage.output_tokens || 0)} tokens</span></div>
+                        {(usage.cache_read_tokens || 0) > 0 && (
+                          <div><span>缓存读取</span><span className="mono">{formatNumber(usage.cache_read_tokens)} tokens</span></div>
+                        )}
+                        {(usage.cache_write_tokens || 0) > 0 && (
+                          <div><span>缓存写入</span><span className="mono">{formatNumber(usage.cache_write_tokens)} tokens</span></div>
+                        )}
+                        {(usage.cost_usd || 0) > 0 && (
+                          <div><span>最近回合费用</span><span className="mono">{formatCost(usage.cost_usd)}</span></div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div className="composer-context-note">
+                    占用按最近一次模型步的输入 token 近似；精确分类明细待 Mote 内核提供。
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {busy && (
             <>
               <div className="composer-queue-toggle" role="tablist" title="当前回合运行期间如何处理这条消息？">
@@ -1075,67 +1124,6 @@ export function Composer(props: ComposerProps) {
           </button>
         </div>
       </div>
-
-      {(contextWindow > 0 || usage) && (
-        <div className="composer-context">
-          <button
-            type="button"
-            className={cx("composer-context-btn", contextOpen && "open")}
-            onClick={() => setContextOpen((v) => !v)}
-            title="上下文占用（按最近模型步输入 token 估算）"
-            aria-expanded={contextOpen}
-          >
-            <Gauge size={12} />
-            <span className="composer-context-label">上下文</span>
-            <span className="composer-context-track" aria-hidden="true">
-              <span
-                className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
-                style={{ width: `${contextPct}%` }}
-              />
-            </span>
-            <span className="composer-context-pct mono">{contextWindow > 0 ? `${contextPct}%` : "—"}</span>
-            <span className="composer-context-raw mono">
-              {formatNumber(ctxTokens)}
-              {contextWindow > 0 ? ` / ${formatNumber(contextWindow)}` : ""}
-            </span>
-          </button>
-          {contextOpen && (
-            <div className="composer-popover composer-context-pop">
-              <div className="composer-context-pop-head">
-                <span>上下文占用</span>
-                <span className="mono">{contextPct}%</span>
-              </div>
-              <div className="composer-context-bar">
-                <span
-                  className={cx("composer-context-fill", contextPct >= 85 && "is-high", contextPct >= 60 && contextPct < 85 && "is-mid")}
-                  style={{ width: `${contextPct}%` }}
-                />
-              </div>
-              <div className="composer-context-rows">
-                <div><span>最近一步输入</span><span className="mono">{formatNumber(ctxTokens)} tokens</span></div>
-                <div><span>模型上下文窗口</span><span className="mono">{contextWindow > 0 ? `${formatNumber(contextWindow)} tokens` : "未知"}</span></div>
-                {usage && (
-                  <>
-                    <div><span>最近回合输出</span><span className="mono">{formatNumber(usage.output_tokens || 0)} tokens</span></div>
-                    {(usage.cache_read_tokens || 0) > 0 && (
-                      <div><span>缓存读取</span><span className="mono">{formatNumber(usage.cache_read_tokens)} tokens</span></div>
-                    )}
-                    {(usage.cache_write_tokens || 0) > 0 && (
-                      <div><span>缓存写入</span><span className="mono">{formatNumber(usage.cache_write_tokens)} tokens</span></div>
-                    )}
-                    {(usage.cost_usd || 0) > 0 && (
-                      <div><span>最近回合费用</span><span className="mono">{formatCost(usage.cost_usd)}</span></div>
-                    )}
-                  </>
-                )}
-              </div>
-              <div className="composer-context-note">
-                占用按最近一次模型步的输入 token 近似；精确分类明细待 Mote 内核提供。
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

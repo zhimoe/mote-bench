@@ -169,6 +169,8 @@ index 0000000..b4c5d6e
 
 /* -------------------------------- sessions ------------------------------- */
 
+const watchTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+
 let sessions: T.Session[] = [
   { id: "s1", title: "Add streaming command palette with fuzzy search", workspace: DIR, provider: "deepseek", model: "deepseek-flash", permission_mode: "auto", created_at: iso(-1000 * 60 * 92), updated_at: iso(-1000 * 60 * 5) },
   { id: "s2", title: "Fix flaky auth refresh test", workspace: DIR, provider: "deepseek", model: "deepseek-v4-pro", permission_mode: "auto", created_at: iso(-1000 * 60 * 60 * 26), updated_at: iso(-1000 * 60 * 60 * 2) },
@@ -179,8 +181,65 @@ let sessions: T.Session[] = [
   { id: "x1", title: "Rotate staging API keys", workspace: DIR2, provider: "openai", model: "gpt-4.1", created_at: iso(-1000 * 60 * 60 * 30), updated_at: iso(-1000 * 60 * 60 * 4) },
 ];
 
+const DEMO_ATTACHMENTS_BLOCK = `\n\n<attachments>\nAttached files are stored in the workspace; read them with tools when needed.\n[{"name":"palette-spec.pdf","mime":"application/pdf","size":2481638,"path":"mote-upload-demo/palette-spec.pdf","id":"art-pdf-demo"},{"name":"keyboard-notes.txt","mime":"text/plain","size":1862,"path":"mote-upload-demo/keyboard-notes.txt","id":"art-notes-demo"}]\n</attachments>`;
+
+const DEMO_PATCH = `diff --git a/src/lib/fuzzy.ts b/src/lib/fuzzy.ts
+--- /dev/null
++++ b/src/lib/fuzzy.ts
+@@ -0,0 +1,10 @@
++export interface Match {
++  score: number;
++  positions: number[];
++}
++
++export function fuzzyMatch(query: string, candidate: string): Match | null {
++  const q = query.toLowerCase();
++  const c = candidate.toLowerCase();
++  return q.length <= c.length ? { score: q.length, positions: [] } : null;
++}
+diff --git a/src/components/CommandPalette.tsx b/src/components/CommandPalette.tsx
+--- a/src/components/CommandPalette.tsx
++++ b/src/components/CommandPalette.tsx
+@@ -1,6 +1,11 @@
+ import { useEffect, useMemo, useState } from "react";
+ import { fuzzyMatch } from "../lib/fuzzy";
+
+ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
++  const [query, setQuery] = useState("");
++  const groups = useMemo(() => ({
++    commands: [] as string[],
++    sessions: [] as string[],
++    files: [] as string[],
++  }), [query]);
+   if (!open) return null;
+   return null;
+ }
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,10 +1,14 @@
+ import { useState } from "react";
++import { CommandPalette } from "./components/CommandPalette";
+ import { Sidebar } from "./components/Sidebar";
+
+ export function App() {
+   const [query, setQuery] = useState("");
++  const [paletteOpen, setPaletteOpen] = useState(false);
+   return (
+     <main className="app">
++      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+       <Sidebar query={query} onQuery={setQuery} />
+     </main>
+   );
+ }
+`;
+
+const demoUploads: T.Artifact[] = [];
+const demoUploadTexts: Record<string, string> = {};
+const DEMO_PICK_SIZES: Record<string, number> = { "design-review.pdf": 1843200, "release-notes.md": 3204 };
+
 const historyS1: T.Message[] = [
-  { id: "u1", session_id: "s1", role: "user", content: "Add a streaming command palette with fuzzy search. It should search sessions, files, and workspace commands, and feel instant.", created_at: iso(-1000 * 60 * 22) },
+  { id: "u1", session_id: "s1", role: "user", content: "Add a streaming command palette with fuzzy search. It should search sessions, files, and workspace commands, and feel instant." + DEMO_ATTACHMENTS_BLOCK, created_at: iso(-1000 * 60 * 22) },
   {
     id: "a1", parent_id: "u1", session_id: "s1", role: "assistant", created_at: iso(-1000 * 60 * 22 + 3200),
     thinking: "The app already has a Sidebar and Composer. I should first inspect App.tsx and the existing keyboard handling, then grep for any palette stub before designing the fuzzy matcher.",
@@ -196,11 +255,15 @@ const historyS1: T.Message[] = [
     id: "a2", parent_id: "t2", session_id: "s1", role: "assistant", created_at: iso(-1000 * 60 * 21 + 30000),
     thinking: "No palette exists yet, so I'll add a pure fuzzy matcher in src/lib/fuzzy.ts, build CommandPalette.tsx with grouped results and full keyboard navigation, and wire Cmd/Ctrl+K in App.tsx. Tests should cover word-boundary scoring and missing characters.",
     content: "No palette exists yet. I'll add a small fuzzy matcher, build the palette component with keyboard navigation, and wire it to ⌘K.",
-    tool_calls: [{ id: "tc3", name: "apply_patch", arguments: { patch: "Update src/lib/fuzzy.ts, src/components/CommandPalette.tsx, src/App.tsx" } }],
+    tool_calls: [
+      { id: "tc3", name: "apply_patch", arguments: { patch: DEMO_PATCH } },
+      { id: "tc4", name: "run_command", arguments: { command: "pnpm test" } },
+    ],
   },
-  { id: "t3", parent_id: "a2", session_id: "s1", role: "tool", created_at: iso(-1000 * 60 * 21 + 33500), tool_result: { tool_call_id: "tc3", name: "apply_patch", status: "ok", duration_ms: 84, content: "Updated src/lib/fuzzy.ts (+64 -0)\nUpdated src/components/CommandPalette.tsx (+142 -18)\nUpdated src/App.tsx (+21 -3)\nApplied 3 file changes." } },
+  { id: "t3", parent_id: "a2", session_id: "s1", role: "tool", created_at: iso(-1000 * 60 * 21 + 33500), tool_result: { tool_call_id: "tc3", name: "apply_patch", status: "ok", duration_ms: 84, content: "Applied patch to 3 files" } },
+  { id: "t4", parent_id: "a2", session_id: "s1", role: "tool", created_at: iso(-1000 * 60 * 21 + 38000), tool_result: { tool_call_id: "tc4", name: "run_command", status: "ok", duration_ms: 1260, content: "\n RUN  v3.2.4 /Users/demo/Projects/aurora\n\n ✓ tests/palette.test.ts (3)\n ✓ tests/auth.test.ts (1)\n ✓ tests/fuzzy.test.ts (6)\n ✓ tests/boundary.test.ts (4)\n ✓ tests/parser.test.ts (2)\n ✓ tests/shortcut.test.ts (2)\n\n Test Files  6 passed (6)\n      Tests  18 passed (18)\n" } },
   {
-    id: "a3", parent_id: "t3", session_id: "s1", role: "assistant", created_at: iso(-1000 * 60 * 5),
+    id: "a3", parent_id: "t4", session_id: "s1", role: "assistant", created_at: iso(-1000 * 60 * 5),
     content: `The command palette is implemented and wired to **⌘K / Ctrl+K**.
 
 ### What changed
@@ -440,31 +503,121 @@ const handlers: Record<string, Handler> = {
     };
   },
   WatchSession: (dir: string, id: string, _lastSeq: number) => {
-    setTimeout(() => emit("sessionEvent", { directory: dir, sessionId: id, kind: "status", status: "connected" }), 30);
-    setTimeout(() => {
+    const timerKey = `${dir}|${id}`;
+    for (const t of watchTimers.get(timerKey) || []) clearTimeout(t);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    watchTimers.set(timerKey, timers);
+    const later = (fn: () => void, ms: number) => {
+      timers.push(setTimeout(fn, ms));
+    };
+    later(() => emit("sessionEvent", { directory: dir, sessionId: id, kind: "status", status: "connected" }), 30);
+    const emitEv = (seq: number, type: string, payload: Record<string, any>) =>
+      emit("sessionEvent", { directory: dir, sessionId: id, kind: "event", event: { seq, session_id: id, timestamp: iso(0), type, payload } });
+    const streamText = (seq: number, type: string, text: string, startAt: number, gap: number, size: number) => {
+      for (let i = 0, pos = 0; pos < text.length; i++, pos += size) {
+        const part = text.slice(pos, pos + size);
+        later(() => emitEv(seq + i, type, { text: part }), startAt + i * gap);
+      }
+    };
+    later(() => {
       if (id === "s1") {
-        emit("sessionEvent", {
-          directory: dir, sessionId: id, kind: "event",
-          event: { seq: 121, session_id: id, timestamp: iso(0), type: "plan_updated", payload: { items: [
+        emitEv(121, "plan_updated", {
+          items: [
             { id: "1", title: "Inspect app shell and existing shortcuts", status: "completed" },
             { id: "2", title: "Implement fuzzy subsequence matcher", status: "completed" },
             { id: "3", title: "Build grouped CommandPalette component", status: "completed" },
             { id: "4", title: "Add recency weighting for sessions", status: "in_progress" },
             { id: "5", title: "Verify with tests and typecheck", status: "pending" },
-          ] } },
+          ],
         });
-        setTimeout(() => {
-          emit("sessionEvent", {
-            directory: dir, sessionId: id, kind: "event",
-            event: { seq: 122, session_id: id, timestamp: iso(0), type: "approval_required", payload: {
-              approval_id: "ap-demo", tool_name: "write_file", risk_level: "write",
-              summary: "Allow write_file (.mote/schedules.json)?",
-              reason: "Writing outside the editable source set requires approval under the current policy.",
-              args: { path: ".mote/schedules.json" },
-              diff: "--- a/.mote/schedules.json\n+++ b/.mote/schedules.json\n@@ -0,0 +1,6 @@\n+{\n+  \"palette\": {\n+    \"recencyWeight\": 0.35,\n+    \"maxResults\": 24\n+  }\n+}",
-            } },
+        later(() => {
+          emitEv(122, "approval_required", {
+            approval_id: "ap-demo", tool_name: "write_file", risk_level: "write",
+            summary: "Allow write_file (.mote/schedules.json)?",
+            reason: "Writing outside the editable source set requires approval under the current policy.",
+            args: { path: ".mote/schedules.json" },
+            diff: "--- a/.mote/schedules.json\n+++ b/.mote/schedules.json\n@@ -0,0 +1,6 @@\n+{\n+  \"palette\": {\n+    \"recencyWeight\": 0.35,\n+    \"maxResults\": 24\n+  }\n+}",
           });
         }, 350);
+      }
+      if (id === "s4") {
+        // Scripted live turn: thinking → read → grep → long-running test command.
+        emitEv(100, "turn_start", { provider: "deepseek", model: "deepseek-flash" });
+        streamText(
+          101,
+          "thinking_delta",
+          "The startup timeout is shared by every MCP transport, not just HTTP. I should inspect src/mcp/Gateway.ts to see how connectAll waits on each client.",
+          150,
+          90,
+          28,
+        );
+        later(
+          () => emitEv(110, "tool_call_start", { call_id: "live-read-1", tool_name: "read_file", risk_level: "read", args: { path: "src/mcp/Gateway.ts" } }),
+          900,
+        );
+        const gwLines = [
+          "// StartupTimeout bounds the total time spent starting MCP servers.",
+          "package mcp",
+          "",
+          "type Gateway struct {",
+          "\tcfg     Config",
+          "\tmu      sync.Mutex",
+          "\tclients map[string]*Client",
+          "}",
+          "",
+          "func (g *Gateway) connectAll(ctx context.Context) error {",
+          "\tctx, cancel := context.WithTimeout(ctx, g.cfg.StartupTimeout)",
+          "\tdefer cancel()",
+          "",
+          "\tfor name, client := range g.clients {",
+          "\t\tif err := client.Start(ctx); err != nil {",
+          '\t\t\treturn fmt.Errorf("mcp %s: %w", name, err)',
+          "\t\t}",
+          "\t}",
+          "\treturn nil",
+          "}",
+        ];
+        const readContent = "File: src/mcp/Gateway.ts (lines 1-18 of 64)\n" + gwLines.map((l, i) => `${String(i + 1).padStart(4)} | ${l}`).join("\n") + "\n";
+        later(
+          () => emitEv(111, "tool_call_result", { call_id: "live-read-1", tool_name: "read_file", status: "ok", is_error: false, duration_ms: 38, content: readContent }),
+          1300,
+        );
+        later(() => emitEv(112, "usage", { input_tokens: 48200, output_tokens: 860, cost_usd: 0.018, total_cost: 0.018 }), 1350);
+        streamText(
+          113,
+          "thinking_delta",
+          "Each client shares the parent context, so one slow server cancels the whole batch. Let me check the existing timeout tests and run the MCP suite.",
+          1450,
+          90,
+          30,
+        );
+        later(
+          () => emitEv(120, "tool_call_start", { call_id: "live-grep-2", tool_name: "grep", risk_level: "read", args: { pattern: "StartupTimeout|startup_timeout", path: "src/mcp" } }),
+          2000,
+        );
+        later(
+          () =>
+            emitEv(121, "tool_call_result", {
+              call_id: "live-grep-2", tool_name: "grep", status: "ok", is_error: false, duration_ms: 24,
+              content:
+                "src/mcp/Gateway.ts:4:// StartupTimeout bounds the total time spent starting MCP servers.\n" +
+                "src/mcp/Gateway.ts:12:\tctx, cancel := context.WithTimeout(ctx, g.cfg.StartupTimeout)\n" +
+                "src/mcp/client.go:57:\ttimeout := cfg.StartupTimeout\n" +
+                'src/mcp/client.go:92:\t\treturn fmt.Errorf("mcp startup exceeded %s", timeout)\n',
+            }),
+          2350,
+        );
+        later(
+          () => emitEv(122, "tool_call_start", { call_id: "live-sh-3", tool_name: "run_command", risk_level: "exec", args: { command: "pnpm test -- --run tests/mcp" } }),
+          2500,
+        );
+        const chunks = [
+          { at: 2800, text: " RUN  v3.2.4 /Users/demo/Projects/aurora\n" },
+          { at: 3400, text: " ✓ tests/mcp/gateway.test.ts (4)\n" },
+          { at: 4000, text: " ✓ tests/mcp/client.test.ts (7)\n" },
+          { at: 4700, text: " ↓ tests/mcp/timeout.test.ts (2)\n" },
+        ];
+        chunks.forEach((c, i) => later(() => emitEv(130 + i, "tool_output_delta", { call_id: "live-sh-3", stream: "stdout", text: c.text }), c.at));
       }
     }, 260);
   },
@@ -538,12 +691,31 @@ const handlers: Record<string, Handler> = {
   SteerAgent: () => {},
   StopAgent: () => true,
   Artifacts: (_d: string, id: string) => [
+    ...demoUploads.filter((a) => a.session_id === id),
+    { id: "art-pdf-demo", session_id: id, name: "palette-spec.pdf", path: "mote-upload-demo/palette-spec.pdf", kind: "input", size: 2481638, sha256: "c0ffee01", created_at: iso(-1000 * 60 * 23) },
+    { id: "art-notes-demo", session_id: id, name: "keyboard-notes.txt", path: "mote-upload-demo/keyboard-notes.txt", kind: "input", size: 1862, sha256: "c0ffee02", created_at: iso(-1000 * 60 * 23) },
     { id: "art1", session_id: id, name: "palette-benchmark.md", path: "artifacts/palette-benchmark.md", kind: "output", size: 1824, sha256: "a1b2c3d4", created_at: iso(-1000 * 60 * 6) },
     { id: "art2", session_id: id, name: "commands-spec.json", path: "artifacts/commands-spec.json", kind: "output", size: 642, sha256: "e5f6a7b8", created_at: iso(-1000 * 60 * 4) },
   ],
   PickUpload: () => { throw new Error("Demo mode: uploads are disabled"); },
   UploadFile: () => { throw new Error("Demo mode: uploads are disabled"); },
   ArtifactPreview: (_d: string, _id: string, artifactId: string) => {
+    if (artifactId === "art-pdf-demo") {
+      return {
+        name: "palette-spec.pdf", binary: false, truncated: false, size: 2481638, kind: "pdf",
+        dataUrl: "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA1OTUgODQyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggMjM2ID4+CnN0cmVhbQpCVCAvRjEgMjAgVGYgNzIgNzYwIFRkIChBdXJvcmEgQ29tbWFuZCBQYWxldHRlIFNwZWMpIFRqIEVUCkJUIC9GMSAxMSBUZiA3MiA3MzAgVGQgKFNob3J0Y3V0OiBDbWQvQ3RybCtLICAgR3JvdXBzOiBjb21tYW5kcywgc2Vzc2lvbnMsIGZpbGVzKSBUaiBFVApCVCAvRjEgMTEgVGYgNzIgNzEyIFRkIChGdXp6eSBtYXRjaDogc3Vic2VxdWVuY2Ugc2NvcmluZyB3aXRoIHdvcmQtYm91bmRhcnkgYm9udXMuKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzExIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNTk4CiUlRU9GCg==",
+      };
+    }
+    if (artifactId === "art-notes-demo") {
+      return {
+        name: "keyboard-notes.txt", binary: false, truncated: false, size: 1862, kind: "text",
+        text: "Palette keyboard notes\n\n- Cmd/Ctrl+K toggles the palette from anywhere\n- Up/Down moves through grouped results\n- Enter runs the highlighted item\n- Tab switches between Commands, Sessions and Files\n- Esc closes the palette\n",
+      };
+    }
+    if (artifactId.startsWith("up-")) {
+      const item = demoUploads.find((a) => a.id === artifactId);
+      return { name: item?.name || "attachment", binary: false, truncated: false, size: item?.size || 0, kind: "text", text: demoUploadTexts[artifactId] || "(preview unavailable in demo mode)" };
+    }
     if (artifactId === "art1") {
       return { name: "palette-benchmark.md", binary: false, truncated: false, size: 1824, text: "# Palette latency benchmark\n\n| Dataset | Items | p50 | p95 |\n| --- | --- | --- | --- |\n| Sessions | 120 | 1.1 ms | 2.4 ms |\n| Files | 4,800 | 3.8 ms | 7.9 ms |\n| Commands | 64 | 0.4 ms | 0.9 ms |\n\nAll measurements on an Apple M3 Pro with warm caches. Fuzzy scoring is the dominant cost for file results; pre-lowercasing candidates cut p95 by 38%.\n" };
     }
@@ -551,7 +723,22 @@ const handlers: Record<string, Handler> = {
   },
   SaveArtifact: () => "/Users/demo/Downloads/artifact",
   PickImages: () => [],
-  PickAttachments: () => [],
+  PickAttachments: () => [
+    { name: "design-review.pdf", mimeType: "application/pdf", size: 1843200, path: "/Users/demo/Documents/design-review.pdf", image: false },
+    { name: "release-notes.md", mimeType: "text/markdown", size: 3204, path: "/Users/demo/Documents/release-notes.md", image: false },
+  ],
+  UploadAttachment: (_dir: string, id: string, path: string) => {
+    const name = (path.split(/[\\/]/).pop() || path) || "attachment";
+    const existing = [...demoUploads].reverse().find((a) => a.name === name && a.session_id === id);
+    if (existing) return existing;
+    const artifact: T.Artifact = {
+      id: "up-" + Math.random().toString(36).slice(2, 7), session_id: id, name, path: `mote-upload-${Math.random().toString(36).slice(2, 6)}/${name}`,
+      kind: "input", size: DEMO_PICK_SIZES[name] || 2048, sha256: "demo" + Math.random().toString(16).slice(2, 8), created_at: iso(0),
+    };
+    demoUploads.push(artifact);
+    demoUploadTexts[artifact.id] = name.endsWith(".pdf") ? "PDF preview" : `Demo preview of ${name}\n\nThis file was attached to the message and copied into the session workspace so the agent can read it with its tools.`;
+    return artifact;
+  },
   FileToAttachment: () => { throw new Error("Demo mode: attachments are disabled"); },
   FileToImageAttachment: () => { throw new Error("Demo mode: attachments are disabled"); },
 

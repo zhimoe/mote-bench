@@ -818,8 +818,9 @@ func (d *Desktop) PickUpload(ctx context.Context, dir, id string) (mote.Artifact
 }
 
 // PickedAttachment is a generic file attachment selected by the user. Images
-// are passed to the model inline; text files are inlined into the prompt;
-// other files (including PDFs) are referenced by path.
+// are passed to the model inline; other files (text, PDF, binary) are uploaded
+// into the session workspace by UploadAttachment and referenced by path, so
+// their contents never enter the conversation transcript.
 type PickedAttachment struct {
 	Name     string `json:"name"`
 	MIMEType string `json:"mimeType"`
@@ -827,8 +828,9 @@ type PickedAttachment struct {
 	Path     string `json:"path,omitempty"`
 	Image    bool   `json:"image,omitempty"`
 	Data     string `json:"data,omitempty"`
-	Text     string `json:"text,omitempty"`
 }
+
+const maxAttachmentBytes = 8 << 20
 
 func (d *Desktop) readAttachment(path string) (PickedAttachment, error) {
 	info, err := os.Stat(path)
@@ -838,17 +840,14 @@ func (d *Desktop) readAttachment(path string) (PickedAttachment, error) {
 	if !info.Mode().IsRegular() {
 		return PickedAttachment{}, errors.New("select a regular file")
 	}
-	if info.Size() > 12<<20 {
-		return PickedAttachment{}, fmt.Errorf("%s is larger than 12 MiB", filepath.Base(path))
+	if info.Size() > maxAttachmentBytes {
+		return PickedAttachment{}, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(path))
 	}
 	out := PickedAttachment{Name: filepath.Base(path), Size: int(info.Size()), Path: path}
 	if mime, ok := imageMime(path); ok {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return PickedAttachment{}, err
-		}
-		if len(raw) > 8<<20 {
-			return PickedAttachment{}, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(path))
 		}
 		out.MIMEType = mime
 		out.Image = true
@@ -872,10 +871,38 @@ func (d *Desktop) readAttachment(path string) (PickedAttachment, error) {
 	case ".yaml", ".yml", ".xml", ".css", ".js", ".ts", ".py", ".go", ".rs", ".sh", ".sql":
 		out.MIMEType = "text/plain"
 	}
-	if raw, err := os.ReadFile(path); err == nil && len(raw) <= 128<<10 && utf8.Valid(raw) && !strings.ContainsRune(string(raw), 0) {
-		out.Text = string(raw)
-	}
 	return out, nil
+}
+
+// UploadAttachment copies a picked file into the session workspace through
+// Mote's uploads API. The returned artifact carries a workspace-relative path
+// the agent can read with its normal tools; the transcript only receives a
+// short attachment manifest instead of the file contents.
+func (d *Desktop) UploadAttachment(ctx context.Context, dir, id, path string) (artifact mote.Artifact, opErr error) {
+	defer func() { d.record(dir, id, "attachment.upload", filepath.Base(path), opErr) }()
+	info, err := os.Stat(path)
+	if err != nil {
+		return artifact, err
+	}
+	if !info.Mode().IsRegular() {
+		return artifact, errors.New("select a regular file")
+	}
+	if info.Size() > maxAttachmentBytes {
+		return artifact, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(path))
+	}
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return artifact, err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return artifact, err
+	}
+	artifact, err = srv.Client().Upload(ctx, id, filepath.Base(path), raw)
+	if err != nil {
+		return mote.Artifact{}, err
+	}
+	return artifact, nil
 }
 
 // PickAttachments opens a native multi-file picker supporting images, PDFs,

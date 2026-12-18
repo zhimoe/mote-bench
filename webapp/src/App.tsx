@@ -23,6 +23,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { call, on } from "./bridge";
+import { composePromptWithAttachments, uploadPickedAttachments } from "./lib/attachments";
 import { cx, normalizePermissionMode } from "./lib/format";
 import {
   applySessionEvent,
@@ -35,6 +36,7 @@ import {
   type RuntimeState,
 } from "./lib/runtime";
 import type {
+  AttachmentMeta,
   CustomCommandView,
   Folder,
   History as HistoryT,
@@ -539,7 +541,8 @@ export default function App() {
       if (existing) {
         setActiveKey(existing.key);
         if (!sameDir(existing.directory, activeDirRef.current)) setActiveDir(existing.directory);
-        if (!runtimesRef.current[existing.key]?.loaded) void loadRuntime(existing.directory, id, existing.key);
+        const existingRt = runtimesRef.current[existing.key];
+        if (!existingRt?.loaded && !existingRt?.loading) void loadRuntime(existing.directory, id, existing.key);
         return;
       }
       const tab: OpenTab = { key: id, directory: dir, sessionId: id, draft: false, meta, title: meta?.title };
@@ -623,11 +626,22 @@ export default function App() {
       const wasBusy = Boolean(rt?.busy);
       const mode = req.queueMode === "steer" ? "steer" : "enqueue";
       const text = req.text.trim();
-      if (mode === "steer" && !text) {
+      const picked = req.files || [];
+      if (mode === "steer" && !text && picked.length === 0) {
         toastError("插话仅支持文本");
         return false;
       }
-      const payloadText = text || "请检查附件中的图片。";
+      let attachments: AttachmentMeta[] = [];
+      if (picked.length) {
+        try {
+          attachments = await uploadPickedAttachments(dir, id, picked);
+        } catch (e) {
+          toastError(describeError(e));
+          return false;
+        }
+      }
+      const baseText = text || (req.images?.length ? "请检查附件中的图片。" : "请查看附件。");
+      const payloadText = composePromptWithAttachments(baseText, attachments);
       const optimistic = !wasBusy ? messageFromPrompt(id, payloadText, req.images) : null;
 
       if (!wasBusy) {
@@ -691,14 +705,14 @@ export default function App() {
   const createAndSend = useCallback(
     async (baseDir: string, req: PromptRequest, opts?: DraftConfig): Promise<boolean> => {
       const rawText = req.text.trim();
-      const payloadText = rawText || "请检查附件中的图片。";
+      const picked = req.files || [];
       const draftTab =
         tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, baseDir)) ||
         tabsRef.current.find((t) => t.draft && sameDir(t.directory, baseDir));
       let dir = baseDir;
       if (opts?.env === "worktree") {
         try {
-          const folder = await call("NewWorktreeWithBase", baseDir, deriveTitle(rawText), opts.baseBranch || "");
+          const folder = await call("NewWorktreeWithBase", baseDir, deriveTitle(rawText || picked[0]?.name || ""), opts.baseBranch || "");
           dir = folder.directory;
           await fetchWorkspaces();
         } catch (e) {
@@ -708,11 +722,24 @@ export default function App() {
       }
       let session: Session;
       try {
-        session = await call("Create", dir, deriveTitle(rawText));
+        session = await call("Create", dir, deriveTitle(rawText || picked[0]?.name || ""));
       } catch (e) {
         toastError(describeError(e));
         return false;
       }
+      let attachments: AttachmentMeta[] = [];
+      if (picked.length) {
+        const readOnly = opts?.mode === "plan" || session.permission_mode === "plan";
+        try {
+          attachments = await uploadPickedAttachments(dir, session.id, picked, { skipUpload: readOnly });
+        } catch (e) {
+          toastError(describeError(e));
+          await call("Delete", dir, session.id).catch(() => {});
+          return false;
+        }
+      }
+      const baseText = rawText || (picked.length ? "请查看附件。" : req.images?.length ? "请检查附件中的图片。" : "");
+      const payloadText = composePromptWithAttachments(baseText, attachments);
       const optimistic = messageFromPrompt(session.id, payloadText, req.images);
       const oldKey = draftTab?.key || "";
       const newTab: OpenTab = { key: session.id, directory: dir, sessionId: session.id, draft: false, meta: session, title: session.title };
@@ -787,7 +814,7 @@ export default function App() {
         const cfg = draftConfigsRef.current[tabKey] || {};
         return createAndSend(
           tab.directory,
-          { text: req.text, images: req.images, queueMode: "enqueue" },
+          { text: req.text, images: req.images, files: req.files, queueMode: "enqueue" },
           { model: cfg.model, mode: cfg.mode, effort: cfg.effort, env: cfg.env, baseBranch: cfg.baseBranch },
         );
       }
@@ -803,7 +830,7 @@ export default function App() {
       const cfg = draftConfigsRef.current["welcome"] || {};
       const ok = await createAndSend(
         dir,
-        { text: req.text, images: req.images, queueMode: "enqueue" },
+        { text: req.text, images: req.images, files: req.files, queueMode: "enqueue" },
         { model: cfg.model, mode: cfg.mode, effort: cfg.effort, env: cfg.env, baseBranch: cfg.baseBranch },
       );
       if (ok) {

@@ -78,6 +78,9 @@ func statusEntries(ctx context.Context, dir string) ([]statusEntry, error) {
 				original = fields[i]
 			}
 		}
+		if code == "??" && isMoteUploadPath(path) {
+			continue
+		}
 		entries = append(entries, statusEntry{code: code, path: path, original: original})
 	}
 	return entries, nil
@@ -223,7 +226,7 @@ func commit(ctx context.Context, dir, message string, all bool) (string, error) 
 		return "", err
 	}
 	if all {
-		if _, err := run(ctx, top, "add", "-A"); err != nil {
+		if _, err := run(ctx, top, "add", "-A", "--", ".", ":(exclude)mote-upload-*"); err != nil {
 			return "", err
 		}
 	}

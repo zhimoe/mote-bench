@@ -84,16 +84,39 @@ func Branch(ctx context.Context, dir string) (string, error) {
 	return out, nil
 }
 
+// isMoteUploadPath reports whether path lives in a Mote-managed upload
+// directory (mote-upload-<uuid>/) used to stage session attachments.
+func isMoteUploadPath(path string) bool {
+	path = strings.TrimPrefix(filepath.ToSlash(path), "./")
+	first, _, _ := strings.Cut(path, "/")
+	return strings.HasPrefix(first, "mote-upload-")
+}
+
 // DirtyCount counts the files git reports as modified, staged, or untracked.
+// Mote-managed attachment uploads are ignored so attaching files does not
+// inflate the workspace change badge.
 func DirtyCount(ctx context.Context, dir string) (int, error) {
-	out, err := run(ctx, dir, "status", "--porcelain=v1")
+	out, err := runRaw(ctx, dir, "status", "--porcelain=v1", "-z")
 	if err != nil {
 		return 0, err
 	}
-	if out == "" {
-		return 0, nil
+	fields := strings.Split(out, "\x00")
+	count := 0
+	for i := 0; i < len(fields); i++ {
+		entry := fields[i]
+		if len(entry) < 4 {
+			continue
+		}
+		code, path := entry[:2], entry[3:]
+		if strings.ContainsAny(code, "RC") {
+			i++
+		}
+		if code == "??" && isMoteUploadPath(path) {
+			continue
+		}
+		count++
 	}
-	return len(strings.Split(out, "\n")), nil
+	return count, nil
 }
 
 // AddWorktree creates a working tree at path on a new branch based on HEAD.

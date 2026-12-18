@@ -23,57 +23,19 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
+import { useNow } from "../lib/hooks";
 import { cx, formatDuration } from "../lib/format";
 import type { DisplayTool } from "../lib/runtime";
+import {
+  parseGrepRows,
+  parseNumberedLines,
+  toolArgSummary,
+  toolDiffText,
+  toolDisplayName,
+  toolMetrics,
+} from "../lib/toolMeta";
 
-function argString(args: Record<string, unknown> | undefined, keys: string[]): string {
-  if (!args) return "";
-  for (const key of keys) {
-    const v = args[key];
-    if (typeof v === "string" && v.trim()) return v.trim();
-    if (Array.isArray(v) && v.length) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ");
-  }
-  return "";
-}
-
-export function toolDisplayName(name: string): string {
-  if (name.startsWith("mcp__")) {
-    const rest = name.slice(5);
-    const idx = rest.indexOf("__");
-    if (idx > 0) return `MCP · ${rest.slice(0, idx)} / ${rest.slice(idx + 2)}`;
-    return `MCP · ${rest}`;
-  }
-  return (
-    {
-      run_command: "运行命令",
-      bash_output: "Shell 输出",
-      write_stdin: "Shell 输入",
-      kill_shell: "停止 Shell",
-      read_file: "读取文件",
-      write_file: "写入文件",
-      edit_file: "编辑文件",
-      delete_file: "删除文件",
-      move_file: "移动文件",
-      apply_patch: "应用补丁",
-      grep: "搜索内容",
-      glob: "查找文件",
-      list_dir: "列出目录",
-      web_search: "网页搜索",
-      web_fetch: "抓取网页",
-      browser: "浏览器",
-      spawn_agent: "子代理",
-      update_plan: "更新计划",
-      publish_artifact: "发布产物",
-      tool_search: "查找工具",
-      codemode: "代码模式",
-      ask_question: "提问",
-      git_status: "Git 状态",
-      git_diff: "Git 差异",
-      git_log: "Git 日志",
-      git_commit: "Git 提交",
-    }[name] || name.replace(/_/g, " ")
-  );
-}
+export { toolDisplayName };
 
 function toolIcon(name: string): React.ReactNode {
   if (name.startsWith("mcp__")) return <Plug size={15} />;
@@ -96,39 +58,61 @@ function toolIcon(name: string): React.ReactNode {
   return <Sparkles size={15} />;
 }
 
-function toolSubtitle(tool: DisplayTool): string {
-  const a = tool.args;
-  const name = tool.name;
-  if (name === "run_command") return argString(a, ["command", "cmd"]);
-  if (name === "read_file" || name === "write_file" || name === "edit_file" || name === "delete_file") return argString(a, ["path", "file_path", "file"]);
-  if (name === "move_file") {
-    const from = argString(a, ["from", "source", "old_path", "path"]);
-    const to = argString(a, ["to", "destination", "new_path"]);
-    return from && to ? `${from} → ${to}` : from || to;
+function diffLineClass(line: string): string {
+  if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+    return "meta";
   }
-  if (name === "apply_patch") {
-    const path = argString(a, ["path", "file"]);
-    if (path) return path;
-    const patch = argString(a, ["patch", "diff"]);
-    const files = Array.from(patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)).map((m) => m[1]);
-    return files.length ? files.join(", ") : "";
-  }
-  if (name === "grep") return [argString(a, ["pattern", "query"]), argString(a, ["path"])].filter(Boolean).join(" · ");
-  if (name === "glob") return argString(a, ["pattern", "path"]);
-  if (name === "list_dir") return argString(a, ["path", "dir"]);
-  if (name === "web_search") return argString(a, ["query", "q"]);
-  if (name === "web_fetch") return argString(a, ["url"]);
-  if (name === "browser") {
-    const action = argString(a, ["action"]);
-    const target = argString(a, ["url", "selector", "text", "path", "target"]);
-    return [action, target].filter(Boolean).join(" · ");
-  }
-  if (name === "spawn_agent") return [argString(a, ["profile", "agent"]), argString(a, ["description", "name"])].filter(Boolean).join(" · ") || argString(a, ["prompt", "task"]).slice(0, 90);
-  if (name === "publish_artifact") return argString(a, ["path", "name"]);
-  if (name === "tool_search") return argString(a, ["query"]);
-  if (name.startsWith("mcp__")) return argString(a, ["description", "query", "path", "url"]).slice(0, 110);
-  if (name.startsWith("git_")) return argString(a, ["path", "ref", "message"]).slice(0, 90);
-  return argString(a, ["path", "file", "url", "query", "command", "description"]).slice(0, 110);
+  if (line.startsWith("@@")) return "hunk";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "del";
+  return "ctx";
+}
+
+function DiffBlock({ text }: { text: string }) {
+  const lines = text.replace(/\n$/, "").split("\n");
+  return (
+    <pre className="tool-diff mono selectable">
+      {lines.map((line, i) => (
+        <span key={i} className={cx("tool-diff-line", `is-${diffLineClass(line)}`)}>
+          {line || " "}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+function NumberedCode({ head, rows }: { head: string[]; rows: { no: string; text: string }[] }) {
+  return (
+    <div className="tool-code-view mono selectable">
+      {head.map((line, i) => (
+        <div key={`h${i}`} className="tool-code-head">
+          {line}
+        </div>
+      ))}
+      {rows.map((row, i) => (
+        <div key={i} className="tool-code-row">
+          <span className="tool-code-no">{row.no}</span>
+          <span className="tool-code-text">{row.text || " "}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GrepList({ rows }: { rows: { file: string; line: string; text: string }[] }) {
+  return (
+    <div className="tool-grep-list mono selectable">
+      {rows.map((row, i) => (
+        <div key={i} className="tool-grep-row">
+          <span className="tool-grep-file" title={row.file}>
+            {row.file}
+            <span className="tool-grep-line">:{row.line}</span>
+          </span>
+          <span className="tool-grep-text">{row.text.trim()}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: boolean; forceOpen?: boolean }) {
@@ -136,23 +120,48 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
   const isError = tool.status === "error";
   const [open, setOpen] = useState<boolean>(() => Boolean(running || forceOpen || isError));
   const userToggled = useRef(false);
+  const wasRunning = useRef(running);
   const outputRef = useRef<HTMLPreElement>(null);
   const output = tool.content ?? "";
-  const subtitle = useMemo(() => toolSubtitle(tool), [tool]);
-  const isCommand = tool.name === "run_command";
+  const subtitle = useMemo(() => toolArgSummary(tool.name, tool.args), [tool.name, tool.args]);
+  const metrics = useMemo(() => toolMetrics(tool), [tool]);
+  const diffText = useMemo(() => (isError ? "" : toolDiffText(tool)), [tool, isError]);
+  const isCommand = tool.name === "run_command" || tool.name === "bash_output" || tool.name === "write_stdin";
+  const now = useNow(running && Boolean(tool.startedAt));
+
   const argsJson = useMemo(() => {
     if (!tool.args || Object.keys(tool.args).length === 0) return "";
+    let obj: Record<string, unknown> = tool.args;
+    if (diffText) {
+      const rest: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(obj)) {
+        if (key !== "patch" && key !== "diff") rest[key] = value;
+      }
+      if (Object.keys(rest).length === 0) return "";
+      obj = rest;
+    }
     try {
-      return JSON.stringify(tool.args, null, 2);
+      return JSON.stringify(obj, null, 2);
     } catch {
       return "";
     }
-  }, [tool.args]);
+  }, [tool.args, diffText]);
+
+  const numbered = useMemo(() => {
+    if (tool.name !== "read_file" || isError || diffText) return null;
+    return parseNumberedLines(output);
+  }, [tool.name, isError, diffText, output]);
+
+  const grepRows = useMemo(() => {
+    if (tool.name !== "grep" || isError || !output) return null;
+    return parseGrepRows(output);
+  }, [tool.name, isError, output]);
 
   useEffect(() => {
-    if (tool.status === "running" && !userToggled.current) setOpen(true);
-    if (tool.status === "error" && !userToggled.current) setOpen(true);
-  }, [tool.status]);
+    if (running && !userToggled.current) setOpen(true);
+    if (wasRunning.current && !running && !userToggled.current) setOpen(isError);
+    wasRunning.current = running;
+  }, [running, isError]);
 
   useEffect(() => {
     if (open && running && outputRef.current) {
@@ -163,6 +172,50 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
   const toggle = () => {
     userToggled.current = true;
     setOpen((v) => !v);
+  };
+
+  const liveMs = tool.durationMs != null && tool.durationMs > 0
+    ? tool.durationMs
+    : running && tool.startedAt
+      ? Math.max(0, now - tool.startedAt)
+      : undefined;
+  const liveLabel = running && liveMs != null
+    ? liveMs < 1000
+      ? `${(liveMs / 1000).toFixed(1)}s`
+      : formatDuration(liveMs)
+    : liveMs != null
+      ? formatDuration(liveMs)
+      : undefined;
+
+  const statusText = tool.statusText === "denied" ? "已拒绝" : tool.statusText === "cancelled" ? "已取消" : "";
+  const brief = !open ? metrics.preview || "" : "";
+  const hasDiffstat = metrics.additions != null || metrics.deletions != null;
+
+  const renderBody = () => {
+    if (diffText) return <DiffBlock text={diffText} />;
+    if (numbered) return <NumberedCode head={numbered.head} rows={numbered.rows} />;
+    if (grepRows) return <GrepList rows={grepRows} />;
+    if (output) {
+      return (
+        <pre ref={outputRef} className={cx("tool-output mono selectable", isError && "is-error")}>
+          {output}
+          {running && <span className="stream-caret" />}
+        </pre>
+      );
+    }
+    if (running) {
+      return (
+        <div className="tool-waiting">
+          <span className="dot-pulse">
+            <i />
+            <i />
+            <i />
+          </span>
+          等待输出…
+        </div>
+      );
+    }
+    return <div className="tool-empty">已完成，无输出。</div>;
   };
 
   return (
@@ -178,6 +231,14 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
           )}
         </span>
         <span className="tool-meta">
+          {hasDiffstat && (
+            <span className="tool-diffstat mono">
+              <span className="add">+{metrics.additions ?? 0}</span>
+              <span className="del">-{metrics.deletions ?? 0}</span>
+            </span>
+          )}
+          {metrics.label && <span className="tool-metric mono">{metrics.label}</span>}
+          {metrics.filesLabel && !subtitle && <span className="tool-metric">{metrics.filesLabel}</span>}
           {tool.risk && tool.risk !== "read" && (
             <span className={cx("badge tool-risk", tool.risk === "exec" ? "badge-amber" : "badge-red")}>{tool.risk === "exec" ? "执行" : "写入"}</span>
           )}
@@ -185,21 +246,30 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
             <span className="tool-running-pill">
               <span className="spinner" style={{ width: 12, height: 12 }} />
               <span>运行中</span>
+              {liveLabel && <span className="mono">{liveLabel}</span>}
             </span>
           ) : isError ? (
             <span className="tool-status error">
               <XCircle size={14} />
               {tool.exitCode != null && tool.exitCode !== 0 ? <span className="mono">退出码 {tool.exitCode}</span> : <span>失败</span>}
+              {liveLabel && <span className="mono muted-duration">{liveLabel}</span>}
             </span>
           ) : (
             <span className="tool-status ok">
-              {tool.statusText === "denied" || tool.statusText === "cancelled" ? <CircleSlash size={14} /> : <CheckCircle2 size={14} />}
-              {tool.durationMs != null && tool.durationMs > 0 && <span className="mono">{formatDuration(tool.durationMs)}</span>}
+              {statusText ? <CircleSlash size={14} /> : <CheckCircle2 size={14} />}
+              {statusText && <span>{statusText}</span>}
+              {liveMs != null && liveMs > 0 && <span className="mono">{liveLabel}</span>}
             </span>
           )}
           <ChevronRight size={14} className="tool-chevron" />
         </span>
       </button>
+
+      {brief && (
+        <div className={cx("tool-brief", metrics.previewKind === "mono" && "mono")} title={brief}>
+          {brief}
+        </div>
+      )}
 
       {open && (
         <div className="tool-body">
@@ -209,23 +279,7 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
               <span className="selectable">{subtitle}</span>
             </div>
           )}
-          {output ? (
-            <pre ref={outputRef} className={cx("tool-output mono selectable", isError && "is-error")}>
-              {output}
-              {running && <span className="stream-caret" />}
-            </pre>
-          ) : running ? (
-            <div className="tool-waiting">
-              <span className="dot-pulse">
-                <i />
-                <i />
-                <i />
-              </span>
-              等待输出…
-            </div>
-          ) : (
-            <div className="tool-empty">已完成，无输出。</div>
-          )}
+          {renderBody()}
           {argsJson && !isCommand && (
             <details className="tool-args-details">
               <summary>参数</summary>
@@ -236,13 +290,4 @@ export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: 
       )}
     </div>
   );
-}
-
-export function deriveLegacyTool(tool: { name: string; args?: Record<string, unknown>; status?: string }): DisplayTool {
-  return {
-    callId: Math.random().toString(36),
-    name: tool.name,
-    args: tool.args,
-    status: (tool.status as DisplayTool["status"]) || "done",
-  };
 }

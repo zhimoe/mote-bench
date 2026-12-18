@@ -198,6 +198,31 @@ func TestDesktopMoteIntegration(t *testing.T) {
 	if sess.PermissionMode != "auto" {
 		t.Fatalf("new session default mode = %q, want auto", sess.PermissionMode)
 	}
+
+	// Attachments: picked files are uploaded into the session workspace so the
+	// agent can read them with its tools instead of inlining their contents.
+	attachPath := filepath.Join(tmp, "notes.txt")
+	if err := os.WriteFile(attachPath, []byte("attachment body\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	art, err := d.UploadAttachment(ctx, folder.Directory, sess.ID, attachPath)
+	if err != nil {
+		t.Fatalf("UploadAttachment: %v", err)
+	}
+	if art.Kind != "input" || art.Name != "notes.txt" || !strings.HasPrefix(art.Path, "mote-upload-") {
+		t.Fatalf("UploadAttachment artifact = %+v", art)
+	}
+	if data, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(art.Path))); err != nil || string(data) != "attachment body\n" {
+		t.Fatalf("uploaded workspace file = %q, %v", data, err)
+	}
+	if items, err := d.Artifacts(ctx, folder.Directory, sess.ID); err != nil || len(items) != 1 || items[0].ID != art.ID {
+		t.Fatalf("Artifacts after upload = %+v, %v", items, err)
+	}
+	preview, err := d.ArtifactPreview(ctx, folder.Directory, sess.ID, art.ID)
+	if err != nil || preview.Kind != "text" || !strings.Contains(preview.Text, "attachment body") {
+		t.Fatalf("ArtifactPreview = %+v, %v", preview, err)
+	}
+
 	if _, err := d.Prompt(ctx, folder.Directory, sess.ID, mote.PromptRequest{Text: "Say hi"}); err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}

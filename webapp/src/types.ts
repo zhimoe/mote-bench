@@ -56,7 +56,16 @@ export interface PickedAttachment {
   path?: string;
   image?: boolean;
   data?: string;
-  text?: string;
+}
+
+/** File attachment reference attached to a user message (stored in the prompt
+ *  as a small machine-readable manifest; the file itself lives in the workspace). */
+export interface AttachmentMeta {
+  name: string;
+  mime: string;
+  size: number;
+  path: string;
+  id?: string;
 }
 
 export interface ToolCall {
@@ -180,6 +189,7 @@ export interface ModelRef {
 export interface PromptRequest {
   text: string;
   images?: ImageAttachment[];
+  files?: PickedAttachment[];
   queueMode?: "enqueue" | "steer" | "followup" | string;
   model?: ModelRef | null;
   mode?: string;

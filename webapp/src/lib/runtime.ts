@@ -29,7 +29,7 @@ export interface LiveTool {
 }
 
 export type Segment =
-  | { kind: "thinking"; text: string }
+  | { kind: "thinking"; text: string; startedAt?: number; durationMs?: number }
   | { kind: "text"; text: string }
   | { kind: "tool"; tool: LiveTool }
   | { kind: "error"; text: string }
@@ -229,6 +229,24 @@ function appendText(segments: Segment[], kind: "text" | "thinking", text: string
   return [...segments, { kind, text }];
 }
 
+function appendThinking(segments: Segment[], text: string): Segment[] {
+  if (!text) return segments;
+  const last = segments[segments.length - 1];
+  if (last && last.kind === "thinking" && last.durationMs == null) {
+    return [...segments.slice(0, -1), { ...last, text: last.text + text, startedAt: last.startedAt ?? Date.now() }];
+  }
+  return [...segments, { kind: "thinking", text, startedAt: Date.now() }];
+}
+
+/** Records how long the trailing thinking block streamed before the next phase. */
+function sealThinking(segments: Segment[], now = Date.now()): Segment[] {
+  const last = segments[segments.length - 1];
+  if (last && last.kind === "thinking" && last.durationMs == null && last.startedAt != null) {
+    return [...segments.slice(0, -1), { ...last, durationMs: Math.max(0, now - last.startedAt) }];
+  }
+  return segments;
+}
+
 function updateLiveTool(segments: Segment[], callId: string, updater: (tool: LiveTool) => LiveTool): Segment[] {
   let found = false;
   const next = segments.map((seg) => {
@@ -271,11 +289,11 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
       break;
     }
     case "thinking_delta": {
-      next.segments = appendText(rt.segments, "thinking", String(p.text || ""));
+      next.segments = appendThinking(rt.segments, String(p.text || ""));
       break;
     }
     case "text_delta": {
-      next.segments = appendText(rt.segments, "text", String(p.text || ""));
+      next.segments = appendText(sealThinking(rt.segments), "text", String(p.text || ""));
       break;
     }
     case "tool_call_start": {
@@ -290,7 +308,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
           output: "",
           startedAt: Date.now(),
         };
-        next.segments = [...rt.segments, { kind: "tool", tool }];
+        next.segments = [...sealThinking(rt.segments), { kind: "tool", tool }];
       }
       break;
     }
@@ -317,7 +335,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
         statusText: typeof p.status === "string" ? p.status : undefined,
       };
       if (existing) {
-        next.segments = updateLiveTool(rt.segments, callId, (tool) => ({ ...tool, ...patch }));
+        next.segments = updateLiveTool(sealThinking(rt.segments), callId, (tool) => ({ ...tool, ...patch }));
       } else {
         const tool: LiveTool = {
           callId,
@@ -332,7 +350,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
           statusText: patch.statusText,
           startedAt: Date.now(),
         };
-        next.segments = [...rt.segments, { kind: "tool", tool }];
+        next.segments = [...sealThinking(rt.segments), { kind: "tool", tool }];
       }
       break;
     }
@@ -394,7 +412,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
     }
     case "error": {
       const msg = String(p.error || p.message || "未知错误");
-      next.segments = [...rt.segments, { kind: "error", text: msg }];
+      next.segments = [...sealThinking(rt.segments), { kind: "error", text: msg }];
       next.lastError = msg;
       break;
     }
@@ -411,6 +429,7 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
       next.busy = false;
       next.stopping = false;
       next.activeTurnId = undefined;
+      next.segments = sealThinking(rt.segments);
       next.lastStopReason = typeof p.stop_reason === "string" ? p.stop_reason : undefined;
       next.lastDurationMs = typeof p.duration_ms === "number" ? p.duration_ms : undefined;
       next.lastSteps = typeof p.steps === "number" ? p.steps : undefined;
@@ -456,10 +475,11 @@ export interface DisplayTool {
   exitCode?: number | null;
   timedOut?: boolean;
   statusText?: string;
+  startedAt?: number;
 }
 
 export type TurnDisplayItem =
-  | { type: "thinking"; text: string }
+  | { type: "thinking"; text: string; durationMs?: number; startedAt?: number }
   | { type: "text"; text: string }
   | { type: "tool"; tool: DisplayTool };
 
@@ -593,8 +613,15 @@ export function liveSegmentsToItems(segments: Segment[]): TurnDisplayItem[] {
       else items.push({ type: "text", text: seg.text });
     } else if (seg.kind === "thinking") {
       const last = items[items.length - 1];
-      if (last && last.type === "thinking") last.text += seg.text;
-      else items.push({ type: "thinking", text: seg.text });
+      if (last && last.type === "thinking") {
+        last.text += seg.text;
+        if (seg.durationMs != null) {
+          last.durationMs = (last.durationMs ?? 0) + seg.durationMs;
+          last.startedAt = undefined;
+        }
+      } else {
+        items.push({ type: "thinking", text: seg.text, durationMs: seg.durationMs, startedAt: seg.startedAt });
+      }
     } else if (seg.kind === "tool") {
       items.push({
         type: "tool",
@@ -610,6 +637,7 @@ export function liveSegmentsToItems(segments: Segment[]): TurnDisplayItem[] {
           exitCode: seg.tool.exitCode,
           timedOut: seg.tool.timedOut,
           statusText: seg.tool.statusText,
+          startedAt: seg.tool.startedAt,
         },
       });
     }

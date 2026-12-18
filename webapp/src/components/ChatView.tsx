@@ -33,12 +33,13 @@ import {
 import {
   buildTimeline,
   findSessionTitle,
-  liveSegmentsToItems,
   type DisplayTool,
   type RuntimeState,
   type TimelineEntry,
   type TurnDisplayItem,
 } from "../lib/runtime";
+import { useNow } from "../lib/hooks";
+import { toolActivitySummary, toolArgSummary, toolDisplayName, toolFocusPhrase } from "../lib/toolMeta";
 import type {
   CustomCommandView,
   History as HistoryT,
@@ -54,9 +55,11 @@ import type {
 } from "../types";
 import { Composer } from "./Composer";
 import { DraftHero, MoteOrb } from "./DraftHero";
+import { MessageAttachments } from "./AttachmentCards";
+import { splitAttachments } from "../lib/attachments";
 import { AskCard, ApprovalCard } from "./InteractionCards";
 import { Markdown, Modal, Spinner, toast, toastError, confirmAction } from "./ui";
-import { ToolCard, toolDisplayName } from "./ToolCard";
+import { ToolCard } from "./ToolCard";
 
 export interface ChatViewProps {
   tabKey: string;
@@ -113,9 +116,12 @@ function useElapsed(startedAt: number | undefined, active: boolean): number {
 }
 
 function formatElapsed(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  if (ms < 60_000) {
+    const s = ms / 1000;
+    return s < 10 ? `${s.toFixed(1)}s` : `${Math.floor(s)}s`;
+  }
+  const total = Math.floor(ms / 1000);
+  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
 }
 
 function copyText(text: string) {
@@ -127,19 +133,59 @@ function copyText(text: string) {
 
 /* ------------------------------------------------------------------ blocks */
 
-function ThinkingBlock({ text, live, active }: { text: string; live?: boolean; active?: boolean }) {
-  const [open, setOpen] = useState<boolean>(Boolean(live && active));
+function formatThoughtTime(ms: number): string {
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(ms);
+}
+
+function ThinkingBlock({
+  text,
+  live,
+  active,
+  durationMs,
+  startedAt,
+  tools,
+}: {
+  text: string;
+  live?: boolean;
+  active?: boolean;
+  durationMs?: number;
+  startedAt?: number;
+  tools?: DisplayTool[];
+}) {
+  const [open, setOpen] = useState<boolean>(() => Boolean(active));
   const toggled = useRef(false);
   const wasActive = useRef(Boolean(active));
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const now = useNow(Boolean(active));
+
   useEffect(() => {
     if (!live) return;
     if (active && !wasActive.current && !toggled.current) setOpen(true);
     if (!active && wasActive.current && !toggled.current) setOpen(false);
     wasActive.current = Boolean(active);
   }, [active, live]);
-  const preview = text.replace(/\s+/g, " ").trim().slice(0, 140);
+
+  useEffect(() => {
+    if (open && active && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  }, [text, open, active]);
+
+  const trimmed = text.trim();
+  const summary = useMemo(() => (tools && tools.length ? toolActivitySummary(tools) : ""), [tools]);
+  const liveMs = active
+    ? startedAt
+      ? Math.max(0, now - startedAt)
+      : undefined
+    : durationMs != null && durationMs > 0
+      ? durationMs
+      : undefined;
+  const hasDuration = durationMs != null && durationMs > 0;
+  const label = active ? "正在思考…" : hasDuration ? `思考了 ${formatThoughtTime(durationMs!)}` : "思考过程";
+  const preview = trimmed.replace(/\s+/g, " ").slice(0, 160);
+  const lines = trimmed ? trimmed.split("\n").length : 0;
+  const chars = trimmed.length;
   return (
-    <div className={cx("thinking-block", open && "open")}>
+    <div className={cx("thinking-block", open && "open", active && "is-active")}>
       <button
         type="button"
         className="thinking-head"
@@ -148,18 +194,31 @@ function ThinkingBlock({ text, live, active }: { text: string; live?: boolean; a
           setOpen((v) => !v);
         }}
         aria-expanded={open}
+        title={open ? "收起思考过程" : "展开思考过程"}
       >
-        <span className={cx("thinking-icon", live && active && "active")}>
-          {live && active ? <Loader2 size={14} className="spin" /> : <Brain size={14} />}
+        <span className={cx("thinking-icon", active && "active")}>
+          {active ? <Loader2 size={14} className="spin" /> : <Brain size={14} />}
         </span>
-        <span className={cx("thinking-label", live && active && "shimmer")}>{live && active ? "思考中…" : "思考过程"}</span>
-        {!open && preview && <span className="thinking-preview">{preview}</span>}
+        <span className={cx("thinking-label", active && "shimmer")}>{label}</span>
+        {summary && <span className="thinking-summary">{summary}</span>}
+        {!active && !open && preview && <span className="thinking-preview">{preview}</span>}
+        {active && liveMs != null && <span className="thinking-live-time mono">{formatThoughtTime(liveMs)}</span>}
         <ChevronRight size={13} className="thinking-chevron" />
       </button>
       {open && (
-        <div className="thinking-body selectable">
+        <div className="thinking-body" ref={bodyRef}>
           <div className="thinking-rail" />
-          <div className="thinking-text">{text.trim()}</div>
+          <div className="thinking-content">
+            <div className="thinking-text selectable">
+              {trimmed}
+              {active && <span className="stream-caret" />}
+            </div>
+            {!active && chars > 0 && (
+              <div className="thinking-foot">
+                {lines} 行 · {chars} 字
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -168,18 +227,23 @@ function ThinkingBlock({ text, live, active }: { text: string; live?: boolean; a
 
 function UserMessage({
   entry,
+  dir,
+  sessionId,
   canRewind,
   onCopy,
   onFork,
   onRewind,
 }: {
   entry: Extract<TimelineEntry, { type: "user" }>;
+  dir: string;
+  sessionId: string;
   canRewind: boolean;
   onCopy: () => void;
   onFork?: () => void;
   onRewind?: () => void;
 }) {
   const steer = entry.kind === "steer";
+  const { text, attachments } = splitAttachments(entry.content);
   return (
     <div className={cx("msg-user-row", steer && "is-steer")}>
       <div className="msg-user-bubble selectable">
@@ -195,7 +259,8 @@ function UserMessage({
             ))}
           </div>
         )}
-        {entry.content && <div className="msg-user-text">{entry.content}</div>}
+        {text && <div className="msg-user-text">{text}</div>}
+        {attachments.length > 0 && <MessageAttachments items={attachments} dir={dir} sessionId={sessionId} />}
       </div>
       {entry.createdAt && <div className="msg-user-meta">{clockTime(entry.createdAt)}</div>}
       <div className="msg-user-actions">
@@ -246,7 +311,23 @@ function AssistantTurn({
           {items.map((item, i) => {
             const isLast = i === items.length - 1;
             if (item.type === "thinking") {
-              return <ThinkingBlock key={i} text={item.text} live={live} active={Boolean(busy && isLast)} />;
+              const relatedTools: DisplayTool[] = [];
+              for (let j = i + 1; j < items.length; j++) {
+                const next = items[j];
+                if (next.type === "thinking") break;
+                if (next.type === "tool") relatedTools.push(next.tool);
+              }
+              return (
+                <ThinkingBlock
+                  key={i}
+                  text={item.text}
+                  live={live}
+                  active={Boolean(busy && isLast)}
+                  durationMs={item.durationMs}
+                  startedAt={item.startedAt}
+                  tools={relatedTools}
+                />
+              );
             }
             if (item.type === "text") {
               return (
@@ -439,22 +520,35 @@ export function ChatView(props: ChatViewProps) {
     [rt?.pendingUser],
   );
 
-  const liveItems = useMemo(() => liveSegmentsToItems(rt?.segments || []), [rt?.segments]);
-  const liveExtras = useMemo(() => {
-    return (rt?.segments || []).filter((s) => s.kind === "error" || s.kind === "notice" || s.kind === "steer");
-  }, [rt?.segments]);
-  const lastSegKind = rt?.segments?.length ? rt.segments[rt.segments.length - 1].kind : null;
-
-  const statusPhrase = useMemo(() => {
-    if (!busy) return "";
-    const segs = rt?.segments || [];
+  const liveItems = useMemo(() => rt?.segments || [], [rt?.segments]);
+  const liveStatus = useMemo(() => {
+    if (!busy) return null;
+    const approvals = rt?.approvals || [];
+    if (approvals.length > 0) {
+      return { phrase: "等待你的审批", detail: toolDisplayName(approvals[0].toolName || "工具"), waiting: true };
+    }
+    const asks = rt?.asks || [];
+    if (asks.length > 0) {
+      return { phrase: "等待你的回答", detail: "", waiting: true };
+    }
+    const segs = liveItems;
     const last = segs[segs.length - 1];
-    if (!last) return "开始回合";
-    if (last.kind === "thinking") return "思考中";
-    if (last.kind === "text") return "正在编写";
-    if (last.kind === "tool") return last.tool.status === "running" ? `正在运行 ${toolDisplayName(last.tool.name)}` : "处理中";
-    return "处理中";
-  }, [busy, rt?.segments]);
+    if (!last) return { phrase: "正在等待模型响应…", detail: "", waiting: false };
+    if (last.kind === "thinking") return { phrase: "正在思考…", detail: "", waiting: false };
+    if (last.kind === "text") return { phrase: "正在生成回复…", detail: "", waiting: false };
+    if (last.kind === "tool") {
+      if (last.tool.status === "running") {
+        return {
+          phrase: toolFocusPhrase(last.tool.name),
+          detail: toolArgSummary(last.tool.name, last.tool.args),
+          waiting: false,
+        };
+      }
+      return { phrase: "正在思考下一步…", detail: "", waiting: false };
+    }
+    if (last.kind === "error") return { phrase: "处理出错", detail: "", waiting: false };
+    return { phrase: "正在处理…", detail: "", waiting: false };
+  }, [busy, liveItems, rt?.approvals, rt?.asks]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -686,8 +780,10 @@ export function ChatView(props: ChatViewProps) {
                 <UserMessage
                   key={entry.id}
                   entry={entry}
+                  dir={dir}
+                  sessionId={sessionId}
                   canRewind={Boolean(entry.messageId && !entry.messageId.startsWith("optimistic"))}
-                  onCopy={() => handleCopy(entry.content)}
+                  onCopy={() => handleCopy(splitAttachments(entry.content).text)}
                   onFork={entry.messageId && !entry.messageId.startsWith("optimistic") ? () => void handleFork(entry.messageId) : undefined}
                   onRewind={entry.messageId && !entry.messageId.startsWith("optimistic") ? () => void openRewind(entry.messageId) : undefined}
                 />
@@ -727,8 +823,10 @@ export function ChatView(props: ChatViewProps) {
               <UserMessage
                 key={entry.id}
                 entry={entry}
+                dir={dir}
+                sessionId={sessionId}
                 canRewind={false}
-                onCopy={() => handleCopy(entry.content)}
+                onCopy={() => handleCopy(splitAttachments(entry.content).text)}
               />
             ) : null,
           )}
@@ -751,8 +849,40 @@ export function ChatView(props: ChatViewProps) {
                   {rt.segments.map((seg, i) => {
                     const isLast = i === rt.segments.length - 1;
                     switch (seg.kind) {
-                      case "thinking":
-                        return <ThinkingBlock key={i} text={seg.text} live active={Boolean(busy && isLast)} />;
+                      case "thinking": {
+                        const relatedTools: DisplayTool[] = [];
+                        for (let j = i + 1; j < rt.segments.length; j++) {
+                          const next = rt.segments[j];
+                          if (next.kind === "thinking") break;
+                          if (next.kind === "tool") {
+                            relatedTools.push({
+                              callId: next.tool.callId,
+                              name: next.tool.name,
+                              args: next.tool.args,
+                              risk: next.tool.risk,
+                              status: next.tool.status,
+                              content: next.tool.content ?? (next.tool.output || undefined),
+                              isError: next.tool.isError,
+                              durationMs: next.tool.durationMs,
+                              exitCode: next.tool.exitCode,
+                              timedOut: next.tool.timedOut,
+                              statusText: next.tool.statusText,
+                              startedAt: next.tool.startedAt,
+                            });
+                          }
+                        }
+                        return (
+                          <ThinkingBlock
+                            key={i}
+                            text={seg.text}
+                            live
+                            active={Boolean(busy && isLast)}
+                            durationMs={seg.durationMs}
+                            startedAt={seg.startedAt}
+                            tools={relatedTools}
+                          />
+                        );
+                      }
                       case "text":
                         return (
                           <div key={i} className="assistant-text">
@@ -773,6 +903,7 @@ export function ChatView(props: ChatViewProps) {
                           exitCode: seg.tool.exitCode,
                           timedOut: seg.tool.timedOut,
                           statusText: seg.tool.statusText,
+                          startedAt: seg.tool.startedAt,
                         }} live />;
                       case "error":
                         return (
@@ -799,12 +930,17 @@ export function ChatView(props: ChatViewProps) {
                     }
                   })}
                 </div>
-                {busy && (
-                  <div className="turn-live-status">
-                    <span className="spinner" style={{ width: 13, height: 13 }} />
-                    <span>{statusPhrase}</span>
+                {busy && liveStatus && (
+                  <div className={cx("turn-live-status", liveStatus.waiting && "is-waiting")}>
+                    {liveStatus.waiting ? <ShieldAlert size={13} /> : <span className="spinner" style={{ width: 13, height: 13 }} />}
+                    <span className="turn-live-phrase">{liveStatus.phrase}</span>
+                    {liveStatus.detail && (
+                      <span className="turn-live-detail mono truncate" title={liveStatus.detail}>
+                        {liveStatus.detail}
+                      </span>
+                    )}
                     <span className="turn-live-dot">·</span>
-                    <span className="mono">{elapsed > 0 ? formatElapsed(elapsed) : "0s"}</span>
+                    <span className="mono">{formatElapsed(elapsed)}</span>
                   </div>
                 )}
                 {!busy && rt.segments.length > 0 && (
@@ -814,6 +950,7 @@ export function ChatView(props: ChatViewProps) {
                         {stopReasonLabel(rt.lastStopReason)}
                       </span>
                     )}
+                    {rt.lastSteps != null && rt.lastSteps > 0 && <span className="turn-summary-item">{rt.lastSteps} 步</span>}
                     {rt.lastDurationMs != null && <span className="turn-summary-item mono">{formatDuration(rt.lastDurationMs)}</span>}
                     {rt.usage && (
                       <>

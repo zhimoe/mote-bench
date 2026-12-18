@@ -187,3 +187,61 @@ func TestRevertFileRestoresRenamedOriginal(t *testing.T) {
 		t.Fatalf("changes after reverting rename = %+v", changes)
 	}
 }
+
+func TestMoteUploadsExcludedFromChangesAndCommitAll(t *testing.T) {
+	repo := initRepository(t)
+	uploadDir := filepath.Join(repo, "mote-upload-abc123")
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uploadDir, "spec.txt"), []byte("attachment payload\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	changes, err := ChangeList(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("ChangeList included Mote uploads: %+v", changes)
+	}
+	if dirty, err := DirtyCount(t.Context(), repo); err != nil || dirty != 0 {
+		t.Fatalf("DirtyCount = %d, %v; want 0", dirty, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("real change\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = ChangeList(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 || changes[0].File != "notes.txt" {
+		t.Fatalf("ChangeList = %+v, want only notes.txt", changes)
+	}
+	if dirty, err := DirtyCount(t.Context(), repo); err != nil || dirty != 1 {
+		t.Fatalf("DirtyCount = %d, %v; want 1", dirty, err)
+	}
+
+	if _, err := CommitAll(t.Context(), repo, "commit real change"); err != nil {
+		t.Fatal(err)
+	}
+	files := strings.Split(strings.TrimSpace(runOut(t, repo, "ls-files")), "\n")
+	for _, f := range files {
+		if strings.HasPrefix(f, "mote-upload-") {
+			t.Fatalf("CommitAll committed Mote upload: %v", files)
+		}
+	}
+	found := false
+	for _, f := range files {
+		if f == "notes.txt" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("CommitAll missed notes.txt: %v", files)
+	}
+	if _, err := os.Stat(filepath.Join(uploadDir, "spec.txt")); err != nil {
+		t.Fatalf("upload file should remain on disk: %v", err)
+	}
+}
