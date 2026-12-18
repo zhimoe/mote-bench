@@ -3225,3 +3225,17 @@
   min-width: 0;
   color: var(--red);
 }
+
+.panel-trust-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-trust-row .hint,
+.panel-trust-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 240px;
+}

@@ -384,6 +384,9 @@ export default function App() {
       setActiveKey("");
       setActiveDir(folder.directory);
       void fetchSessions(folder.directory);
+      if (folder.trusted) {
+        toast("已添加工作区，默认信任其项目规则与技能（可在工作区菜单撤销）", "success");
+      }
     } catch (e) {
       toastError(e);
     }
@@ -2001,6 +2004,7 @@ export default function App() {
         onChangeAccent={(a) => setAccent(a)}
         onClose={() => setSettingsOpen(false)}
         onDataChanged={handleDataChanged}
+        onTrustWorkspace={setWorkspaceTrust}
       />
 
       <Modal

@@ -17,6 +17,7 @@ import {
   Save,
   ScrollText,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { call } from "../../bridge";
@@ -111,7 +112,14 @@ function normalizeFiles(files?: RuleFile[] | null): RuleFile[] {
 
 type TabKey = "global" | "workspace";
 
-export function RulesPanel({ dir }: { dir: string }): JSX.Element {
+export function RulesPanel({
+  dir,
+  onTrustWorkspace,
+}: {
+  dir: string;
+  onTrustWorkspace?: (dir: string, trusted: boolean) => Promise<void>;
+}): JSX.Element {
+  const [trusting, setTrusting] = useState(false);
   const [rawTab, setRawTab] = useLocalState<TabKey>("mote.rules.tab", "global");
   const tab: TabKey = rawTab === "workspace" ? "workspace" : "global";
 
@@ -541,10 +549,30 @@ export function RulesPanel({ dir }: { dir: string }): JSX.Element {
               <div>
                 <strong>此工作区未受信任</strong>
                 <span>
-                  工作区规则和技能未加载。请在工作区菜单或概览中信任它，以应用{" "}
-                  {workspaceLabel} 的规则。
+                  工作区规则和技能未加载。仅信任你了解的项目仓库；信任后将应用 {workspaceLabel} 的规则。
                 </span>
               </div>
+              {onTrustWorkspace && dir && (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  disabled={trusting}
+                  onClick={async () => {
+                    setTrusting(true);
+                    try {
+                      await onTrustWorkspace(dir, true);
+                      await load("reset");
+                      toast("已信任工作区", "success");
+                    } catch (err) {
+                      toastError(err, "信任工作区失败");
+                    } finally {
+                      setTrusting(false);
+                    }
+                  }}
+                >
+                  {trusting ? <Spinner /> : <ShieldCheck size={13} />} 信任此工作区
+                </Button>
+              )}
             </div>
           )}
 

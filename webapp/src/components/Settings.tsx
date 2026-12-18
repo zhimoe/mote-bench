@@ -149,6 +149,7 @@ export interface SettingsModalProps {
   onChangeAccent: (accent: Accent) => void;
   onClose: () => void;
   onDataChanged: () => void;
+  onTrustWorkspace?: (dir: string, trusted: boolean) => Promise<void>;
 }
 
 export function SettingsModal({
@@ -161,6 +162,7 @@ export function SettingsModal({
   onChangeAccent,
   onClose,
   onDataChanged,
+  onTrustWorkspace,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? "appearance");
   const [version, setVersion] = useState("");
@@ -251,11 +253,11 @@ export function SettingsModal({
       case "about":
         return <AboutTab dir={dir} onDataChanged={onDataChanged} />;
       case "rules":
-        return <RulesPanel dir={dir} />;
+        return <RulesPanel dir={dir} onTrustWorkspace={onTrustWorkspace} />;
       case "memories":
         return <MemoriesPanel dir={dir} />;
       case "skills":
-        return <SkillsPanel dir={dir} />;
+        return <SkillsPanel dir={dir} onTrustWorkspace={onTrustWorkspace} />;
       case "mcp":
         return <MCPPanel dir={dir} />;
       case "automations":

@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Terminal,
   Trash2,
@@ -234,8 +235,15 @@ function workspaceCommandsDirFor(workspaceSkillsDir: string): string {
 
 /* ------------------------------------------------------------------ panel */
 
-export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
+export function SkillsPanel({
+  dir,
+  onTrustWorkspace,
+}: {
+  dir: string;
+  onTrustWorkspace?: (dir: string, trusted: boolean) => Promise<void>;
+}): JSX.Element {
   const [lib, setLib] = useState<SkillsLibrary | null>(null);
+  const [trusting, setTrusting] = useState(false);
   const [commands, setCommands] = useState<CustomCommandView[] | null>(null);
   const [commandsError, setCommandsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -441,9 +449,33 @@ export function SkillsPanel({ dir }: { dir: string }): JSX.Element {
         </Hint>
       )}
       {!lib.workspaceTrusted && lib.workspaceDir && (
-        <Hint tone="warn">
-          此工作区未受信任，因此未加载工作区技能。请在工作区菜单或概览中信任它。
-        </Hint>
+        <div className="panel-trust-row">
+          <Hint tone="warn">
+            此工作区未受信任，因此未加载工作区技能（MOTE.md / .mote/skills / .agents/skills）。仅信任你了解的项目仓库。
+          </Hint>
+          {onTrustWorkspace && dir && (
+            <Button
+              size="sm"
+              variant="soft"
+              disabled={trusting}
+              onClick={async () => {
+                setTrusting(true);
+                try {
+                  await onTrustWorkspace(dir, true);
+                  await refreshLibrary();
+                  await refreshCommands();
+                  toast("已信任工作区，工作区技能已加载", "success");
+                } catch (e) {
+                  toastError(e, "信任工作区失败");
+                } finally {
+                  setTrusting(false);
+                }
+              }}
+            >
+              {trusting ? <Spinner /> : <ShieldCheck size={13} />} 信任此工作区
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="skills-layout">

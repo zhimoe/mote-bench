@@ -54,6 +54,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := folders.TrustExistingDefault(); err != nil {
+		log.Printf("workspace trust default: %v", err)
+	}
 	prefs, err := loadPreferences(dir)
 	if err != nil {
 		log.Fatal(err)

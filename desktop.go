@@ -62,7 +62,7 @@ func (d *Desktop) PickWorkspace(ctx context.Context) (*workspace.Folder, error) 
 	if err != nil || len(paths) == 0 {
 		return nil, err
 	}
-	folder, err := d.folders.Add(paths[0])
+	folder, err := d.folders.AddTrusted(paths[0])
 	return &folder, err
 }
 
