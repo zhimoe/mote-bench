@@ -334,7 +334,7 @@ let runtimeSettings: T.RuntimeSettings = {
   ask: [],
   deny: ["write_file(.env*)"],
   protectedPaths: ["~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/.config/mote/credentials.json", ".git/hooks/**"],
-  allowPrivateNet: false,
+  allowPrivateNet: true,
   sandboxMode: "workspace-write",
   sandboxRequire: true,
   sandboxNoNetwork: false,

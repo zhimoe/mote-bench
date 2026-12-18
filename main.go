@@ -71,6 +71,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := moteconfig.EnsurePrivateNetDefault(); err != nil {
+		log.Printf("private network default: %v", err)
+	}
 	moteManager := mote.NewManager(dir, resourcesDir())
 	moteManager.SetBinary(prefs.motePath)
 

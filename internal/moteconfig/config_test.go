@@ -250,3 +250,40 @@ func TestSettingsPermissionModeValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowPrivateNetDefaultAndMigration(t *testing.T) {
+	s := newTestStore(t)
+	if err := os.WriteFile(ConfigPath(), []byte(`{"permissions":{"mode":"auto"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := s.ReadSettings()
+	if err != nil || !settings.AllowPrivateNet {
+		t.Fatalf("omitted allow_private_net should default true: %+v, %v", settings, err)
+	}
+	if err := os.WriteFile(ConfigPath(), []byte(`{"permissions":{"mode":"auto","allow_private_net":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = s.ReadSettings()
+	if err != nil || settings.AllowPrivateNet {
+		t.Fatalf("explicit false should be respected: %+v, %v", settings, err)
+	}
+	// Legacy config saved by the old default is migrated once.
+	if err := EnsurePrivateNetDefault(); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ = s.ReadSettings()
+	if !settings.AllowPrivateNet {
+		t.Fatal("legacy config was not migrated to allow_private_net=true")
+	}
+	// The marker prevents re-enabling after the user opts out later.
+	if err := os.WriteFile(ConfigPath(), []byte(`{"permissions":{"mode":"auto","allow_private_net":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsurePrivateNetDefault(); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ = s.ReadSettings()
+	if settings.AllowPrivateNet {
+		t.Fatal("marker should prevent repeated migration")
+	}
+}

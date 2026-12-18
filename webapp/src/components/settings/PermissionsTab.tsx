@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   ask: [],
   deny: [],
   protectedPaths: [],
-  allowPrivateNet: false,
+  allowPrivateNet: true,
   sandboxMode: "workspace-write",
   sandboxRequire: true,
   sandboxNoNetwork: false,
@@ -132,7 +132,7 @@ function normalizeSettings(raw: Partial<RuntimeSettings> | null | undefined): Ru
     ask: list(r.ask),
     deny: list(r.deny),
     protectedPaths: list(r.protectedPaths),
-    allowPrivateNet: bool(r.allowPrivateNet, false),
+    allowPrivateNet: bool(r.allowPrivateNet, true),
     sandboxMode:
       typeof r.sandboxMode === "string" && SANDBOX_MODES.includes(r.sandboxMode) ? r.sandboxMode : "workspace-write",
     sandboxRequire: bool(r.sandboxRequire, true),
@@ -375,7 +375,7 @@ export function PermissionsTab({ onDataChanged }: { onDataChanged: () => void })
           />
           <ToggleRow
             title="允许访问私有网络和浏览器"
-            description="智能体的浏览器工具以及访问 localhost / 私有网络 URL 时需要开启。处理不受信任的提示时请保持关闭。"
+            description="默认开启：智能体的浏览器工具以及访问 localhost / 私有网络 URL 需要它。处理不受信任的提示时可按需关闭。"
             checked={s.allowPrivateNet}
             onChange={(v) => patch({ allowPrivateNet: v })}
           />

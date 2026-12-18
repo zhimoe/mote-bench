@@ -805,6 +805,38 @@ func sliceStrings(v any) []string {
 	return out
 }
 
+func allowPrivateNetValue(perm map[string]any) bool {
+	if v, ok := perm["allow_private_net"].(bool); ok {
+		return v
+	}
+	return true
+}
+
+// EnsurePrivateNetDefault enables permissions.allow_private_net once for
+// existing installations whose config.json was saved with the old default
+// (false). A marker prevents re-enabling it after the user turns it off.
+func EnsurePrivateNetDefault() error {
+	marker := filepath.Join(ConfigDir(), ".private-net-default-v1")
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	raw, err := readObject(ConfigPath())
+	if err != nil {
+		return err
+	}
+	perm, _ := raw["permissions"].(map[string]any)
+	if perm != nil {
+		if v, ok := perm["allow_private_net"].(bool); ok && !v {
+			perm["allow_private_net"] = true
+			raw["permissions"] = perm
+			if err := writeObject(ConfigPath(), raw); err != nil {
+				return err
+			}
+		}
+	}
+	return writeAtomic(marker, []byte("1\n"), 0o600)
+}
+
 // ReadSettings returns effective settings with Mote's defaults applied.
 func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	s.mu.Lock()
@@ -824,7 +856,7 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 		PermissionsMode: normalizePermissionMode(cmp.Or(stringVal(perm, "mode"), "auto")),
 		Allow:           sliceStrings(perm["allow"]), Ask: sliceStrings(perm["ask"]), Deny: sliceStrings(perm["deny"]),
 		ProtectedPaths:  sliceStrings(perm["protected_paths"]),
-		AllowPrivateNet: boolVal(perm, "allow_private_net"),
+		AllowPrivateNet: allowPrivateNetValue(perm),
 		SandboxMode:     cmp.Or(stringVal(sandbox, "mode"), "workspace-write"),
 		SandboxRequire:  true, SandboxNoNetwork: boolVal(sandbox, "no_network"),
 		WriteRoots:        sliceStrings(sandbox["write_roots"]),

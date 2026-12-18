@@ -366,6 +366,11 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                   agent-browser 不可用。请安装它或在下方设置其路径，然后保存并刷新。
                 </Hint>
               )}
+              {web.webBrowserEnabled && settings && !settings.allowPrivateNet && (
+                <Hint tone="warn">
+                  浏览器工具还需要开启网络访问权限：请到“权限与沙箱 → 允许访问私有网络和浏览器”打开。不要在浏览器工具参数里传 allow_private_net，它只接受配置。
+                </Hint>
+              )}
 
               <div className="ext-toggles">
                 <div className="sp-toggle-row">
