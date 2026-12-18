@@ -348,6 +348,13 @@ func (d *Desktop) SkillsLibrary(ctx context.Context, dir string) (SkillsLibrary,
 	for _, rec := range scanSkillsDir(userRoot, "user", true) {
 		add(rec)
 	}
+	// ~/.agents/skills is the shared cross-agent skill library Mote also scans.
+	// List it directly so skills stay visible even before a workspace server runs.
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, rec := range scanSkillsDir(filepath.Join(home, ".agents", "skills"), "shared", false) {
+			add(rec)
+		}
+	}
 	if out.WorkspaceDir != "" {
 		for _, rec := range scanSkillsDir(out.WorkspaceDir, "workspace", true) {
 			add(rec)
@@ -372,6 +379,8 @@ func (d *Desktop) SkillsLibrary(ctx context.Context, dir string) (SkillsLibrary,
 					editable = true
 				} else if rs.Source == "user" {
 					scope = "shared"
+				} else if rs.Source == "builtin" {
+					scope = "configured"
 				} else if rs.Source == "workspace" {
 					scope = "workspace"
 				}
