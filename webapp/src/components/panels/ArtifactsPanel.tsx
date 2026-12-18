@@ -23,6 +23,7 @@ import {
   Hint,
   IconButton,
   Markdown,
+  Segmented,
   Spinner,
   toast,
   toastError,
@@ -127,6 +128,7 @@ export function ArtifactsPanel({
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [kindFilter, setKindFilter] = useState<"output" | "input">("output");
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
@@ -158,7 +160,7 @@ export function ArtifactsPanel({
         if (seq !== reqSeq.current) return;
         const list = Array.isArray(items) ? items : [];
         setArtifacts(list);
-        onCountChangeRef.current?.(list.length);
+        onCountChangeRef.current?.(list.filter((a) => (a.kind || "").toLowerCase() !== "input").length);
         setError(null);
         const cur = selectedIdRef.current;
         if (!cur || !list.some((a) => a.id === cur)) {
@@ -197,6 +199,7 @@ export function ArtifactsPanel({
     setPreview(null);
     setArtifacts(null);
     setError(null);
+    setKindFilter("output");
     setLoading(true);
     void load("initial");
     return () => {
@@ -240,6 +243,7 @@ export function ArtifactsPanel({
       if (!res || !res.id) return;
       toast(`已上传 ${res.name}`, "success");
       onChanged?.();
+      setKindFilter("input");
       await load("silent");
     } catch (e) {
       toastError(e, "上传失败");
@@ -263,6 +267,20 @@ export function ArtifactsPanel({
   };
 
   /* ----------------------------------------------------------------- render */
+
+  const allArtifacts = artifacts || [];
+  const isInputArtifact = (a: Artifact) => (a.kind || "").toLowerCase() === "input";
+  const outputArtifacts = allArtifacts.filter((a) => !isInputArtifact(a));
+  const inputArtifacts = allArtifacts.filter(isInputArtifact);
+  const visibleArtifacts = kindFilter === "input" ? inputArtifacts : outputArtifacts;
+  const changeKindFilter = (next: "output" | "input") => {
+    if (next === kindFilter) return;
+    const selected = selectedIdRef.current ? allArtifacts.find((a) => a.id === selectedIdRef.current) : null;
+    if (selected && ((next === "input") !== isInputArtifact(selected))) {
+      closePreview();
+    }
+    setKindFilter(next);
+  };
 
   if (!session) {
     return (
@@ -288,7 +306,11 @@ export function ArtifactsPanel({
       <PanelToolbar
         icon={<Package size={14} />}
         title="产物"
-        sub={artifacts && artifacts.length > 0 ? `${artifacts.length}` : undefined}
+        sub={
+          allArtifacts.length > 0
+            ? `${outputArtifacts.length} 输出${inputArtifacts.length ? ` · ${inputArtifacts.length} 输入` : ""}`
+            : undefined
+        }
       >
         <Button
           size="sm"
@@ -319,7 +341,7 @@ export function ArtifactsPanel({
           <EmptyState
             icon={<PackageOpen />}
             title="暂无产物"
-            description="上传到会话的文件与智能体发布的产物会显示在这里。可以让智能体使用 publish_artifact 发布结果。"
+            description="智能体发布的产物（publish_artifact、浏览器下载与截图）以及你上传的附件会显示在这里。"
             action={
               <Button size="sm" variant="soft" disabled={uploading} onClick={() => void doUpload()}>
                 {uploading ? <Spinner /> : <Upload size={13} />}
@@ -335,8 +357,44 @@ export function ArtifactsPanel({
               <Hint tone="danger">{error}</Hint>
             </div>
           )}
+          <div className="art-filter">
+            <Segmented
+              value={kindFilter}
+              options={[
+                { value: "output", label: `智能体输出 ${outputArtifacts.length}` },
+                { value: "input", label: `上传附件 ${inputArtifacts.length}` },
+              ]}
+              onChange={changeKindFilter}
+            />
+          </div>
+          {visibleArtifacts.length === 0 ? (
+            kindFilter === "output" ? (
+              <div className="rp-empty-wrap art-empty-wrap">
+                <EmptyState
+                  icon={<PackageOpen />}
+                  title="暂无智能体输出"
+                  description="智能体创建的交付文件会出现在工作区变更中；调用 publish_artifact 或通过浏览器下载/截图的文件会作为输出产物收集到这里。"
+                  action={
+                    inputArtifacts.length > 0 ? (
+                      <Button size="sm" variant="soft" onClick={() => changeKindFilter("input")}>
+                        查看上传附件（{inputArtifacts.length}）
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <div className="rp-empty-wrap art-empty-wrap">
+                <EmptyState
+                  icon={<PackageOpen />}
+                  title="暂无上传附件"
+                  description="你在当前会话上传的文件会显示在这里。"
+                />
+              </div>
+            )
+          ) : (
           <div className={cx("art-list", selectedArtifact && "has-preview")}>
-            {artifacts.map((a) => {
+            {visibleArtifacts.map((a) => {
               const isSel = a.id === selectedId;
               const isOutput = (a.kind || "").toLowerCase() === "output";
               return (
@@ -396,6 +454,7 @@ export function ArtifactsPanel({
               );
             })}
           </div>
+          )}
 
           {selectedArtifact ? (
             <div className="art-preview-pane">
