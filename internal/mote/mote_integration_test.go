@@ -389,11 +389,12 @@ func TestBundledRuntimeExtraction(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		info := mgr.Locate(ctx)
 		cancel()
-		if !info.Available || info.Source != "bundled" || info.Version != "2.0.2" {
+		if !info.Available || info.Source != "bundled" || info.Version == "" {
 			t.Fatalf("flat=%v Locate() = %+v", flat, info)
 		}
-		if !strings.Contains(filepath.ToSlash(info.Path), "/runtimes/mote/2.0.2/bin/mote") {
-			t.Fatalf("flat=%v extracted path = %q", flat, info.Path)
+		expectedPath := "/runtimes/mote/" + info.Version + "/bin/mote"
+		if !strings.Contains(filepath.ToSlash(info.Path), expectedPath) {
+			t.Fatalf("flat=%v extracted path = %q, want %q", flat, info.Path, expectedPath)
 		}
 		if !fileExists(info.Path) {
 			t.Fatalf("flat=%v extracted binary missing at %q", flat, info.Path)

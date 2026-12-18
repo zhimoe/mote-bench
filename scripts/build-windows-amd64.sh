@@ -10,6 +10,7 @@ if [ -z "${MOTE_BIN:-}" ] && [ ! -f ../mote/dist/mote-windows-amd64.exe ] && [ -
 fi
 
 ./scripts/package-runtime.sh --os windows --arch amd64
+./scripts/package-tools.sh --os windows --arch amd64
 (cd webapp && npm install --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf dist/windows-amd64
 

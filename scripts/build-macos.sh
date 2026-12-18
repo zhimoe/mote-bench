@@ -9,6 +9,7 @@ case "$(uname -m)" in
 esac
 
 ./scripts/package-runtime.sh --os darwin --arch "$platform"
+./scripts/package-tools.sh --os darwin --arch "$platform"
 (cd webapp && npm install --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf "dist/darwin-$platform"
 go tool mygo build -platform "darwin/$platform" "$@"

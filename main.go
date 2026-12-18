@@ -160,6 +160,7 @@ func main() {
 		}
 		if toolsDir := bundledToolsDir(resourcesDir()); toolsDir != "" {
 			env = append(env, "PATH="+toolsDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			env = append(env, "MOTE_TOOLS_DIR="+toolsDir)
 		}
 		if _, set := os.LookupEnv("AGENT_BROWSER_EXECUTABLE_PATH"); !set {
 			if chrome := findChrome(); chrome != "" {

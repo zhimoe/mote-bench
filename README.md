@@ -88,7 +88,9 @@ MOTE_BENCH_MOTE=/abs/path/to/mote/bin/mote go run .
 ./scripts/build-windows-amd64.sh
 ```
 
-Windows x64 打包脚本会交叉编译内置的 `mote.exe` 运行时、把 `agent-browser.exe` 与技能资源一并复制到可执行文件旁，并在检测到 `makensis`（或 Windows 上的 mygo 自动下载）时生成 NSIS 安装包；设置 `MOTE_SKIP_INSTALLER=1` 可只生成便携目录。
+Windows x64 打包脚本会交叉编译内置的 `mote.exe` 运行时、把 `agent-browser.exe`、`rg.exe`、`fd.exe` 与技能资源一并复制到可执行文件旁，并在检测到 `makensis`（或 Windows 上的 mygo 自动下载）时生成 NSIS 安装包；设置 `MOTE_SKIP_INSTALLER=1` 可只生成便携目录。
+
+构建脚本会调用 `scripts/package-tools.sh`，按目标平台把固定版本的 ripgrep（`rg`）与 `fd` 下载/复制到 `resources/<os>-<arch>/tools/`；该目录会被注入内置 Mote 运行时的 `PATH` 与 `MOTE_TOOLS_DIR`，因此 shell 命令和 `grep` 工具无需系统预装即可使用，且 grep 会优先使用内置 ripgrep 的 ignore 规则。离线构建可设置 `MOTE_TOOLS_PREFER_LOCAL=1` 复用宿主机同架构二进制，或用 `RG_BIN` / `FD_BIN` 指定本地文件。
 
 应用数据目录：macOS `~/Library/Application Support/MoteBench`，Windows `%APPDATA%\MoteBench`，可用 `MOTE_BENCH_DATA_DIR` 覆盖。
 Mote 配置目录：`~/.config/mote`（遵循 `MOTE_CONFIG_DIR`），数据目录遵循 `MOTE_DATA_DIR`。
