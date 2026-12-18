@@ -82,7 +82,7 @@ export function AppearanceTab({
     <>
       <SettingsSection
         title="主题"
-        description="选择 MoteDesk 的外观。更改会立即生效并自动保存。"
+        description="选择 MoteBench 的外观。更改会立即生效并自动保存。"
       >
         <div className="settings-theme-grid" role="radiogroup" aria-label="主题">
           {THEMES.map((t) => {
@@ -148,7 +148,7 @@ export function AppearanceTab({
         <div className="settings-live-preview" aria-hidden="true">
           <div className="settings-lp-chrome">
             <span className="settings-lp-orb" />
-            <span className="settings-lp-title">MoteDesk</span>
+            <span className="settings-lp-title">MoteBench</span>
             <span className="settings-lp-pill">aurora</span>
             <span className="settings-lp-win">
               <i />

@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/scheduler"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/scheduler"
 )
 
 var schedulesEvent = mygo.NewEvent[[]scheduler.Task]("schedules")

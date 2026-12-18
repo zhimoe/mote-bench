@@ -13,11 +13,11 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 // TestMain keeps the MyGo event loop on the main OS thread. Opt in on a
-// desktop with no other MoteDesk instance running:
+// desktop with no other MoteBench instance running:
 //
 //	MYGO_E2E=1 go test -run TestDesktopE2E -count=1 .
 func TestMain(m *testing.M) {
@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 			mygo.App.Quit()
 		}()
 	})
-	dir, err := os.MkdirTemp("", "mote-desk-e2e-")
+	dir, err := os.MkdirTemp("", "mote-bench-e2e-")
 	if err != nil {
 		panic(err)
 	}
@@ -44,19 +44,19 @@ func TestMain(m *testing.M) {
 	dataDir := filepath.Join(dir, "mote-data")
 	check(os.MkdirAll(cfgDir, 0o700))
 	check(os.MkdirAll(dataDir, 0o700))
-	check(os.Setenv("MOTE_DESK_DATA_DIR", filepath.Join(dir, "app")))
+	check(os.Setenv("MOTE_BENCH_DATA_DIR", filepath.Join(dir, "app")))
 	check(os.Setenv("MOTE_CONFIG_DIR", cfgDir))
 	check(os.Setenv("MOTE_DATA_DIR", dataDir))
 	check(os.Setenv("MOCK_MODEL_KEY", "test-key"))
 	if os.Getenv("MOTE_E2E_BUNDLED") == "1" {
-		check(os.Unsetenv("MOTE_DESK_MOTE"))
+		check(os.Unsetenv("MOTE_BENCH_MOTE"))
 	} else {
 		bin := integrationMoteBinForE2E()
 		if bin == "" {
-			fmt.Fprintln(os.Stderr, "E2E: no mote binary found; set MOTE_DESK_MOTE")
+			fmt.Fprintln(os.Stderr, "E2E: no mote binary found; set MOTE_BENCH_MOTE")
 			os.Exit(1)
 		}
-		check(os.Setenv("MOTE_DESK_MOTE", bin))
+		check(os.Setenv("MOTE_BENCH_MOTE", bin))
 	}
 
 	mock := mockLLMServer()
@@ -109,7 +109,7 @@ func TestMain(m *testing.M) {
 }
 
 func integrationMoteBinForE2E() string {
-	candidates := []string{os.Getenv("MOTE_DESK_MOTE"), filepath.Join("..", "mote", "bin", "mote")}
+	candidates := []string{os.Getenv("MOTE_BENCH_MOTE"), filepath.Join("..", "mote", "bin", "mote")}
 	for _, c := range candidates {
 		if c == "" {
 			continue

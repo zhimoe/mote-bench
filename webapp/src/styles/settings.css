@@ -1,5 +1,5 @@
 /* =========================================================================
-   MoteDesk — Settings experience
+   MoteBench — Settings experience
    All selectors are namespaced (.settings-, .providers-, .perm-,
    .shortcuts-, .about-) so they never collide with the rest of the app.
    Colors come from tokens.css; only shadows/artwork use literal values.

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func TestDesktopListFiles(t *testing.T) {

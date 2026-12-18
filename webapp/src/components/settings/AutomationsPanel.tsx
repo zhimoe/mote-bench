@@ -347,7 +347,7 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
       await call("SetOpenAtLogin", next);
       setOpenAtLogin(next);
       setLoginError(null);
-      toast(next ? "MoteDesk 将在登录时启动" : "已关闭登录时启动", "success");
+      toast(next ? "MoteBench 将在登录时启动" : "已关闭登录时启动", "success");
     } catch (err) {
       toastError(err, "无法更新登录时启动设置");
     } finally {
@@ -377,7 +377,7 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
       </div>
 
       <Hint tone="accent">
-        自动化在 MoteDesk 打开期间运行。关闭窗口后应用会保留在托盘中，因此定时任务会继续触发，
+        自动化在 MoteBench 打开期间运行。关闭窗口后应用会保留在托盘中，因此定时任务会继续触发，
         直到你退出。
       </Hint>
 
@@ -583,7 +583,7 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
             <Rocket />
           </div>
           <div className="sp-toggle-text">
-            <span className="sp-toggle-label">登录时启动 MoteDesk</span>
+            <span className="sp-toggle-label">登录时启动 MoteBench</span>
             <span className="sp-toggle-hint">
               在你登录电脑后保持定时自动化继续运行。
               {loginError ? ` ${loginError}` : ""}
@@ -593,7 +593,7 @@ export function AutomationsPanel({ dir }: { dir: string }): JSX.Element {
         <Toggle
           checked={Boolean(openAtLogin)}
           onChange={(next) => void toggleLogin(next)}
-          label="登录时启动 MoteDesk"
+          label="登录时启动 MoteBench"
           disabled={openAtLogin === null || loginBusy}
         />
       </div>

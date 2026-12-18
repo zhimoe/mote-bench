@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/process"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/process"
 )
 
 var skillNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -529,8 +529,8 @@ func (d *Desktop) systemPromptFile() (string, error) {
 }
 
 const (
-	memoriesStartMarker = "<!-- mote-desk:memories:start -->"
-	memoriesEndMarker   = "<!-- mote-desk:memories:end -->"
+	memoriesStartMarker = "<!-- mote-bench:memories:start -->"
+	memoriesEndMarker   = "<!-- mote-bench:memories:end -->"
 )
 
 func stripMemoriesBlock(text string) string {
@@ -663,7 +663,7 @@ func (d *Desktop) SaveGlobalRules(ctx context.Context, text string) error {
 
 // --- memories (managed memories injected into the global rules file) --------
 
-// Memory is one durable instruction that MoteDesk appends to the global rules
+// Memory is one durable instruction that MoteBench appends to the global rules
 // so every workspace inherits it.
 type Memory struct {
 	ID        string `json:"id"`
@@ -725,7 +725,7 @@ func renderMemoriesBlock(mems []Memory) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return memoriesStartMarker + "\n## 长期记忆（MoteDesk）\n" + strings.Join(lines, "\n") + "\n" + memoriesEndMarker
+	return memoriesStartMarker + "\n## 长期记忆（MoteBench）\n" + strings.Join(lines, "\n") + "\n" + memoriesEndMarker
 }
 
 func (d *Desktop) syncMemoriesToRules(list []Memory) error {
@@ -881,7 +881,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".mote-desk-*")
+	tmp, err := os.CreateTemp(dir, ".mote-bench-*")
 	if err != nil {
 		return err
 	}

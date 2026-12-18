@@ -1,11 +1,11 @@
 ---
 name: scheduled-tasks
-description: Create, list, pause, resume, or delete MoteDesk Automations (scheduled prompts) from a natural-language request. Use when the user asks to run a prompt periodically or at a set time, e.g. "every morning summarize commits", "every 30 minutes check CI", "schedule this weekly", "remind me every day", "cron", "定时任务".
+description: Create, list, pause, resume, or delete MoteBench Automations (scheduled prompts) from a natural-language request. Use when the user asks to run a prompt periodically or at a set time, e.g. "every morning summarize commits", "every 30 minutes check CI", "schedule this weekly", "remind me every day", "cron", "定时任务".
 ---
 
-# Scheduled tasks (MoteDesk Automations)
+# Scheduled tasks (MoteBench Automations)
 
-MoteDesk runs cron-scheduled prompts in the desktop host. While the app is
+MoteBench runs cron-scheduled prompts in the desktop host. While the app is
 running it exposes a small loopback HTTP API to your shell. Always manage
 schedules through this API; never edit `schedules.json` or app data files.
 
@@ -17,14 +17,14 @@ schedules through this API; never edit `schedules.json` or app data files.
    (this is needed because Mote's macOS sandbox strips custom environment
    variables from shell commands):
 
-   - macOS: `"$HOME/Library/Application Support/MoteDesk/scheduler.json"`
-   - Windows (PowerShell): `Join-Path $env:APPDATA "MoteDesk\scheduler.json"`
-   - Linux: `"${XDG_CONFIG_HOME:-$HOME/.config}/MoteDesk/scheduler.json"`
+   - macOS: `"$HOME/Library/Application Support/MoteBench/scheduler.json"`
+   - Windows (PowerShell): `Join-Path $env:APPDATA "MoteBench\scheduler.json"`
+   - Linux: `"${XDG_CONFIG_HOME:-$HOME/.config}/MoteBench/scheduler.json"`
 
    The file is JSON: `{"url":"http://127.0.0.1:PORT","token":"..."}`. Read it with
    your file tools or shell and extract `url` and `token`.
 3. If neither is available (for example sandboxed Linux cannot see the file),
-   tell the user to open **Settings → Automations** in MoteDesk to create the
+   tell the user to open **Settings → Automations** in MoteBench to create the
    task, and stop.
 
 Every request needs `Authorization: Bearer <token>` and `Content-Type: application/json`.
@@ -80,7 +80,7 @@ curl -sS -X POST "$URL/schedules" \
 ```
 
 4. Confirm using the returned task: name, cron, workspace, and note that runs
-   happen only while MoteDesk is open (closing the window keeps it in the tray).
+   happen only while MoteBench is open (closing the window keeps it in the tray).
 
 ### List / inspect
 

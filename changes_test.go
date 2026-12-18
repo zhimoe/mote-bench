@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zhimoe/mote-desk/internal/agent"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/agent"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func TestDesktopChangesCommitAndRevert(t *testing.T) {

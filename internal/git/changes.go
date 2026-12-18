@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/zhimoe/mote-desk/internal/process"
+	"github.com/zhimoe/mote-bench/internal/process"
 )
 
 const (

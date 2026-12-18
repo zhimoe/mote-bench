@@ -14,7 +14,7 @@ import (
 
 	"uuid"
 
-	"github.com/zhimoe/mote-desk/internal/agent"
+	"github.com/zhimoe/mote-bench/internal/agent"
 )
 
 // RunRecord is one entry in a task's run history.

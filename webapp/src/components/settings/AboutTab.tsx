@@ -209,7 +209,7 @@ export function AboutTab({ dir, onDataChanged }: { dir: string; onDataChanged: (
     const ok = await confirmAction({
       title: "重新安装内置运行时？",
       message:
-        "MoteDesk 将重新解压内置的 Mote 运行时并重启所有工作区服务器。正在运行的轮次可能会被中断。",
+        "MoteBench 将重新解压内置的 Mote 运行时并重启所有工作区服务器。正在运行的轮次可能会被中断。",
       confirmLabel: "重新安装运行时",
       danger: true,
     });
@@ -492,7 +492,7 @@ export function AboutTab({ dir, onDataChanged }: { dir: string; onDataChanged: (
           <div className="about-orb" aria-hidden="true" />
           <div className="about-hero-info">
             <div className="about-hero-title-row">
-              <h3 className="about-hero-title">MoteDesk</h3>
+              <h3 className="about-hero-title">MoteBench</h3>
               <span className={cx("badge", available ? "badge-green" : "badge-red")}>
                 <span className="about-dot" />
                 {available ? "可用" : "不可用"}

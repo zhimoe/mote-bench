@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func TestMemoriesSyncIntoGlobalRules(t *testing.T) {

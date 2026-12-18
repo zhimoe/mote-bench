@@ -1,8 +1,8 @@
-# MoteDesk
+# MoteBench
 
 > 面向开发者的原生 Agent 桌面工作台 — 以 [Mote](https://github.com/zhimoe/mote) 为内核，MyGo 提供原生窗口与 IPC，Go 宿主负责工作区、会话、Git、终端、规则、技能、MCP 与自动化，WebView 承载全新设计的「招行红 + 白色」默认浅色界面与低饱和石墨深色界面，所有菜单与悬停提示均为中文。
 
-参考 `niya-desk` 的产品形态，但围绕 **Mote** 重写并全面扩展：多标签并行会话、流式思考与工具时间线、审批与结构化提问、会话内快照 Diff / 回退 / 分叉、Git 分支与逐 Hunk 暂存、CodeMirror 文件编辑、多标签 PTY 终端、Skills / MCP / 全局与工作区规则管理、Cron 自动化、子代理查看、产物中心、命令面板、明暗双主题与 5 套强调色。无需 Node.js 运行时即可运行 Mote 内核。
+参考 `niya-bench` 的产品形态，但围绕 **Mote** 重写并全面扩展：多标签并行会话、流式思考与工具时间线、审批与结构化提问、会话内快照 Diff / 回退 / 分叉、Git 分支与逐 Hunk 暂存、CodeMirror 文件编辑、多标签 PTY 终端、Skills / MCP / 全局与工作区规则管理、Cron 自动化、子代理查看、产物中心、命令面板、明暗双主题与 5 套强调色。无需 Node.js 运行时即可运行 Mote 内核。
 
 ## 亮点能力
 
@@ -45,13 +45,13 @@
 - **左侧边栏**：工作区切换菜单、新建任务、会话列表（分组 / 搜索 / 右键菜单）或工作区文件搜索。
 - **顶部栏**：会话标签页与新建标签 `+`；右侧只保留当前分支、集成终端、工具面板开关与命令面板。
 - **右侧工具面板**：工作区工具的唯一入口，分 5 个页签——Context（上下文 / 用量 / 计划 / 检查点）、Changes（Git 暂存与提交 / 会话快照 Diff）、Files（文件树 + CodeMirror 编辑器）、Artifacts（产物预览）、Agents（子代理）。
-- **设计语言**：默认浅色为「招行红（#C7000B）+ 白色」——纯白面板、浅灰画布、墨色文字、招行红强调色；深色为主题石墨灰 + 招行红强调；所有表面、边框、阴影、圆角、按钮、输入、菜单与终端均取自同一套设计 token；无毛玻璃、无霓虹渐变、深色主题不使用装饰性渐变；macOS 与 niya-desk 一致：使用 MyGo `TitleBarHidden` + `TrafficLightPosition {15, 16}` 放置原生红黄绿按钮，并结合 `--mygo-titlebar-*` CSS 变量让导航轨与工作区图标自动避开按钮。
+- **设计语言**：默认浅色为「招行红（#C7000B）+ 白色」——纯白面板、浅灰画布、墨色文字、招行红强调色；深色为主题石墨灰 + 招行红强调；所有表面、边框、阴影、圆角、按钮、输入、菜单与终端均取自同一套设计 token；无毛玻璃、无霓虹渐变、深色主题不使用装饰性渐变；macOS 与 niya-bench 一致：使用 MyGo `TitleBarHidden` + `TrafficLightPosition {15, 16}` 放置原生红黄绿按钮，并结合 `--mygo-titlebar-*` CSS 变量让导航轨与工作区图标自动避开按钮。
 - **语言**：菜单、设置、命令面板、右键菜单、对话框与悬停提示全部为中文；错误信息等动态内容保持后端/模型原文。
 
 ## 架构
 
 ```
-┌──────────────────────────── MoteDesk (MyGo native app) ────────────────────────────┐
+┌──────────────────────────── MoteBench (MyGo native app) ────────────────────────────┐
 │  WebView (React 19 + Vite + CodeMirror + xterm)                                      │
 │      │  window.mygo.call("Desktop.*")   ▲ sessionEvent / terminalData / imageDrop    │
 │      ▼                                   │                                          │
@@ -65,7 +65,7 @@
 
 - 每个工作区按需启动独立的 `mote serve` 进程（随机端口 + 随机 Bearer Token，仅监听 `127.0.0.1`），`--exit-on-stdin-close` 保证应用退出时优雅关闭。
 - 宿主通过 SSE 订阅会话事件并转发给 WebView；连接断开后按游标自动重连，游标过期时触发前端快照重载。
-- 绑定二进制优先顺序：设置页指定路径 → `MOTE_DESK_MOTE` → 安装包内置 runtime（首次启动自动解压）→ `PATH` 中的 `mote`。
+- 绑定二进制优先顺序：设置页指定路径 → `MOTE_BENCH_MOTE` → 安装包内置 runtime（首次启动自动解压）→ `PATH` 中的 `mote`。
 
 ## 快速开始（开发）
 
@@ -79,26 +79,26 @@
 cd webapp && npm install && npm run build && cd ..
 
 # 3. 开发运行（可直接使用 ../mote/bin/mote 或内置 runtime）
-MOTE_DESK_MOTE=/abs/path/to/mote/bin/mote go run .
+MOTE_BENCH_MOTE=/abs/path/to/mote/bin/mote go run .
 
-# 4. 打包 macOS 应用与 DMG（MoteDesk.app + mote-desk-<version>-<arch>.dmg）
+# 4. 打包 macOS 应用与 DMG（MoteBench.app + mote-bench-<version>-<arch>.dmg）
 ./scripts/build-macos.sh
 
-# 5. 打包 Windows x64（MoteDesk.exe + mote-desk-setup-<version>-amd64.exe 安装包）
+# 5. 打包 Windows x64（MoteBench.exe + mote-bench-setup-<version>-amd64.exe 安装包）
 ./scripts/build-windows-amd64.sh
 ```
 
 Windows x64 打包脚本会交叉编译内置的 `mote.exe` 运行时、把 `agent-browser.exe` 与技能资源一并复制到可执行文件旁，并在检测到 `makensis`（或 Windows 上的 mygo 自动下载）时生成 NSIS 安装包；设置 `MOTE_SKIP_INSTALLER=1` 可只生成便携目录。
 
-应用数据目录：macOS `~/Library/Application Support/MoteDesk`，Windows `%APPDATA%\MoteDesk`，可用 `MOTE_DESK_DATA_DIR` 覆盖。
+应用数据目录：macOS `~/Library/Application Support/MoteBench`，Windows `%APPDATA%\MoteBench`，可用 `MOTE_BENCH_DATA_DIR` 覆盖。
 Mote 配置目录：`~/.config/mote`（遵循 `MOTE_CONFIG_DIR`），数据目录遵循 `MOTE_DATA_DIR`。
 
 ### 常用环境变量
 
 | 变量 | 说明 |
 | --- | --- |
-| `MOTE_DESK_DATA_DIR` | MoteDesk 应用数据（工作区列表、检查点、自动化、日志） |
-| `MOTE_DESK_MOTE` | 指定 Mote 可执行文件（覆盖内置 runtime） |
+| `MOTE_BENCH_DATA_DIR` | MoteBench 应用数据（工作区列表、检查点、自动化、日志） |
+| `MOTE_BENCH_MOTE` | 指定 Mote 可执行文件（覆盖内置 runtime） |
 | `MOTE_CONFIG_DIR` / `MOTE_DATA_DIR` | 覆盖 Mote 的配置与会话数据库位置（与 CLI 共享） |
 
 ## 快捷键
@@ -123,7 +123,7 @@ Mote 配置目录：`~/.config/mote`（遵循 `MOTE_CONFIG_DIR`），数据目�
 ## 测试与校验
 
 ```sh
-# Go 单元测试 + 真实 Mote 集成测试（使用 ../mote/bin/mote 或 MOTE_DESK_MOTE）
+# Go 单元测试 + 真实 Mote 集成测试（使用 ../mote/bin/mote 或 MOTE_BENCH_MOTE）
 go test ./... -count=1
 
 # 前端类型检查与构建

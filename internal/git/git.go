@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/zhimoe/mote-desk/internal/process"
+	"github.com/zhimoe/mote-bench/internal/process"
 )
 
 // ErrNotRepository reports that a folder is not inside a git work tree.

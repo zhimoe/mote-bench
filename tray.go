@@ -24,9 +24,9 @@ func (d *Desktop) installTray(win *mygo.Window) {
 		}}
 	}
 	icon, _ := assets.ReadFile("web/icons/mote-app.png")
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "mote-desk", Icon: icon, ToolTip: "MoteDesk",
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "mote-bench", Icon: icon, ToolTip: "MoteBench",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
-			item("显示工作台", "Show MoteDesk", ""), item("新建任务", "New task", "new"),
+			item("显示工作台", "Show MoteBench", ""), item("新建任务", "New task", "new"),
 			item("定时任务", "Automations", "schedules"), item("命令面板", "Commands", "commands"),
 			item("设置", "Settings", "settings"), mygo.Separator(), {Role: mygo.RoleQuit},
 		}),

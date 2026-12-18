@@ -189,7 +189,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".mote-desk-*")
+	tmp, err := os.CreateTemp(dir, ".mote-bench-*")
 	if err != nil {
 		return err
 	}

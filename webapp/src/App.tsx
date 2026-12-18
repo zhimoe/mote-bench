@@ -1713,7 +1713,7 @@ export default function App() {
                   <div className="onboarding-glow" />
                   <div className="onboarding-card">
                     <MoteOrb size={54} className="glow" />
-                    <h1>欢迎使用 MoteDesk</h1>
+                    <h1>欢迎使用 MoteBench</h1>
                     <p className="onboarding-lead">
                       为开发者打造的原生智能体桌面。打开项目即可开始并行会话、审查代码变更、管理技能与 MCP 服务器，并随时唤出终端。
                     </p>

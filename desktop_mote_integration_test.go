@@ -14,16 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhimoe/mote-desk/internal/audit"
-	"github.com/zhimoe/mote-desk/internal/checkpoint"
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/audit"
+	"github.com/zhimoe/mote-bench/internal/checkpoint"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func integrationMoteBin(t *testing.T) string {
 	t.Helper()
-	candidates := []string{os.Getenv("MOTE_DESK_MOTE"), filepath.Join("..", "mote", "bin", "mote")}
+	candidates := []string{os.Getenv("MOTE_BENCH_MOTE"), filepath.Join("..", "mote", "bin", "mote")}
 	for _, c := range candidates {
 		if c == "" {
 			continue
@@ -106,7 +106,7 @@ func TestDesktopMoteIntegration(t *testing.T) {
 	t.Setenv("MOTE_CONFIG_DIR", cfgDir)
 	t.Setenv("MOTE_DATA_DIR", dataDir)
 	t.Setenv("MOCK_MODEL_KEY", "test-key")
-	t.Setenv("MOTE_DESK_MOTE", bin)
+	t.Setenv("MOTE_BENCH_MOTE", bin)
 
 	cfg := map[string]any{
 		"default_provider": "mock",

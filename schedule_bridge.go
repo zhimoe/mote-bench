@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhimoe/mote-desk/internal/agent"
-	"github.com/zhimoe/mote-desk/internal/scheduler"
+	"github.com/zhimoe/mote-bench/internal/agent"
+	"github.com/zhimoe/mote-bench/internal/scheduler"
 )
 
 const (

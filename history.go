@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/zhimoe/mote-desk/internal/git"
+	"github.com/zhimoe/mote-bench/internal/git"
 )
 
 func (d *Desktop) GitHistory(ctx context.Context, dir string) (git.Repository, error) {

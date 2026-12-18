@@ -12,8 +12,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/process"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/process"
 )
 
 // Diagnostics is intentionally allowlisted. Never include raw environment,
@@ -113,7 +113,7 @@ func (d *Desktop) Diagnostics(ctx context.Context, dir string) Diagnostics {
 }
 
 func (d *Desktop) ExportDiagnostics(ctx context.Context, dir string) (string, error) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: "mote-desk-diagnostics.zip"})
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: "mote-bench-diagnostics.zip"})
 	if err != nil || path == "" {
 		return "", err
 	}

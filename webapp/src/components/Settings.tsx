@@ -95,7 +95,7 @@ const NAV_TITLE_ZH: Record<SettingsTab, string> = {
 const TAB_META: Record<SettingsTab, { title: string; description: string }> = {
   appearance: {
     title: "外观",
-    description: "主题、强调色与 MoteDesk 的界面风格。",
+    description: "主题、强调色与 MoteBench 的界面风格。",
   },
   providers: {
     title: "提供商与模型",
@@ -285,7 +285,7 @@ export function SettingsModal({
           <div className="settings-nav-brand">
             <span className="settings-brand-orb" aria-hidden="true" />
             <div className="settings-brand-text">
-              <span className="settings-brand-name">MoteDesk</span>
+              <span className="settings-brand-name">MoteBench</span>
               <span className="settings-brand-sub">设置</span>
             </div>
           </div>
@@ -317,7 +317,7 @@ export function SettingsModal({
           <div className="settings-nav-foot">
             <div className="settings-nav-badge">
               <span className="settings-nav-status" aria-hidden="true" />
-              <span className="settings-nav-version">MoteDesk{version ? ` v${version}` : ""}</span>
+              <span className="settings-nav-version">MoteBench{version ? ` v${version}` : ""}</span>
             </div>
             <span className="settings-nav-cap">智能体桌面运行时</span>
           </div>

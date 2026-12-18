@@ -15,16 +15,16 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/zhimoe/mote-desk/internal/agent"
-	"github.com/zhimoe/mote-desk/internal/audit"
-	"github.com/zhimoe/mote-desk/internal/checkpoint"
-	"github.com/zhimoe/mote-desk/internal/git"
-	"github.com/zhimoe/mote-desk/internal/localfile"
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/scheduler"
-	"github.com/zhimoe/mote-desk/internal/terminal"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/agent"
+	"github.com/zhimoe/mote-bench/internal/audit"
+	"github.com/zhimoe/mote-bench/internal/checkpoint"
+	"github.com/zhimoe/mote-bench/internal/git"
+	"github.com/zhimoe/mote-bench/internal/localfile"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/scheduler"
+	"github.com/zhimoe/mote-bench/internal/terminal"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 var sessionEvent = mygo.NewEvent[mote.WatchEvent]("sessionEvent")

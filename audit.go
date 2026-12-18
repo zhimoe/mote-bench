@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/zhimoe/mote-desk/internal/audit"
+	"github.com/zhimoe/mote-bench/internal/audit"
 )
 
 func (d *Desktop) record(dir, id, action, ref string, err error) {
@@ -27,7 +27,7 @@ func (d *Desktop) ExportAudit(ctx context.Context, q audit.Filter, format string
 	if format != "csv" && format != "jsonl" {
 		return "", errors.New("invalid format")
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: "mote-desk-audit." + format})
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: "mote-bench-audit." + format})
 	if err != nil || path == "" {
 		return "", err
 	}

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhimoe/mote-desk/internal/audit"
-	"github.com/zhimoe/mote-desk/internal/scheduler"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/audit"
+	"github.com/zhimoe/mote-bench/internal/scheduler"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func newBridgeTestDesktop(t *testing.T) (*Desktop, string) {

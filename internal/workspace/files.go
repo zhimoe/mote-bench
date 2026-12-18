@@ -200,7 +200,7 @@ func (s *Store) SaveFile(directory, path, revision, text string, rows [][]string
 		return errors.New("select a regular file")
 	}
 
-	temporary := filepath.Join(filepath.Dir(path), ".mote-desk-"+rand.Text())
+	temporary := filepath.Join(filepath.Dir(path), ".mote-bench-"+rand.Text())
 	file, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

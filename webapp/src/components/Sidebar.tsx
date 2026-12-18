@@ -503,7 +503,7 @@ export function Sidebar(props: SidebarProps) {
                       title: isWorktree ? "移除工作树？" : "移除工作区？",
                       message: isWorktree
                         ? `“${activeFolder.name}”的工作树目录将被删除，其分支与提交仍保留在仓库中。`
-                        : `“${activeFolder.name}”将从 MoteDesk 中移除，磁盘上的文件不会受影响。`,
+                        : `“${activeFolder.name}”将从 MoteBench 中移除，磁盘上的文件不会受影响。`,
                       confirmLabel: isWorktree ? "移除工作树" : "移除工作区",
                       danger: true,
                     });
@@ -807,7 +807,7 @@ export function Sidebar(props: SidebarProps) {
         open={Boolean(wsRename)}
         onClose={() => setWsRename(null)}
         title="重命名工作区"
-        subtitle="只会修改它在 MoteDesk 中显示的名称。"
+        subtitle="只会修改它在 MoteBench 中显示的名称。"
         size="sm"
         footer={
           <>

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhimoe/mote-desk/internal/checkpoint"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/checkpoint"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func TestDesktopCheckpointRestore(t *testing.T) {

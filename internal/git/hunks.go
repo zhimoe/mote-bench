@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/zhimoe/mote-desk/internal/process"
+	"github.com/zhimoe/mote-bench/internal/process"
 	"path/filepath"
 	"strings"
 	"time"

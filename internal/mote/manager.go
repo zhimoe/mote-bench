@@ -253,11 +253,11 @@ func (m *Manager) resolve(ctx context.Context) BinaryInfo {
 		}
 		return finish(custom, "custom")
 	}
-	if envPath := strings.TrimSpace(os.Getenv("MOTE_DESK_MOTE")); envPath != "" {
+	if envPath := strings.TrimSpace(os.Getenv("MOTE_BENCH_MOTE")); envPath != "" {
 		if fileExists(envPath) {
 			return finish(envPath, "env")
 		}
-		info.Error = "MOTE_DESK_MOTE points to a missing file"
+		info.Error = "MOTE_BENCH_MOTE points to a missing file"
 	}
 	if info.Archive {
 		installCtx, cancel := context.WithTimeout(ctx, 60*time.Second)

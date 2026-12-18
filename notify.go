@@ -24,11 +24,11 @@ func notificationID(ref notifyRef) string {
 	if err != nil {
 		return ""
 	}
-	return "mote-desk:" + base64.RawURLEncoding.EncodeToString(raw)
+	return "mote-bench:" + base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func parseNotificationID(id string) (notifyRef, bool) {
-	encoded, ok := strings.CutPrefix(id, "mote-desk:")
+	encoded, ok := strings.CutPrefix(id, "mote-bench:")
 	if !ok {
 		return notifyRef{}, false
 	}
@@ -52,14 +52,14 @@ func (d *Desktop) Notify(title, body, directory, session string) error {
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
-		title = "MoteDesk"
+		title = "MoteBench"
 	}
 	ref := notifyRef{Directory: directory, Session: session}
 	note := mygo.NewNotification(mygo.NotificationOptions{
 		ID:    notificationID(ref),
 		Title: title,
 		Body:  strings.TrimSpace(body),
-		Group: "mote-desk",
+		Group: "mote-bench",
 	})
 	return note.ShowContext(context.Background())
 }

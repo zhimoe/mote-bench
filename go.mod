@@ -1,4 +1,4 @@
-module github.com/zhimoe/mote-desk
+module github.com/zhimoe/mote-bench
 
 go 1.27.3
 

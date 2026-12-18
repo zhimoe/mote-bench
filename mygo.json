@@ -1,7 +1,7 @@
 {
-  "name": "MoteDesk",
-  "slug": "mote-desk",
-  "identifier": "dev.zhimoe.mote-desk",
+  "name": "MoteBench",
+  "slug": "mote-bench",
+  "identifier": "dev.zhimoe.mote-bench",
   "version": "1.0.0",
   "icon": "brand/icon.png",
   "out": "dist",
@@ -13,6 +13,6 @@
     "minimumSystemVersion": "13.0"
   },
   "windows": {
-    "displayName": "MoteDesk"
+    "displayName": "MoteBench"
   }
 }

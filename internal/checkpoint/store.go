@@ -24,7 +24,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/zhimoe/mote-desk/internal/agent"
+	"github.com/zhimoe/mote-bench/internal/agent"
 )
 
 const (

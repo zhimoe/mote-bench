@@ -16,8 +16,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func base64Encode(raw []byte) string { return base64.StdEncoding.EncodeToString(raw) }
@@ -152,7 +152,7 @@ func (d *Desktop) Create(ctx context.Context, dir, title string) (result mote.Se
 	}
 	sess, err := srv.Client().CreateSession(ctx, strings.TrimSpace(title))
 	if err == nil {
-		// MoteDesk defaults new sessions to "auto" unless the user configured
+		// MoteBench defaults new sessions to "auto" unless the user configured
 		// another default in Settings → Permissions.
 		if mode := d.defaultPermissionMode(); mode != "" {
 			if applied, merr := srv.Client().SetSessionMode(ctx, sess.ID, mode); merr == nil {

@@ -1065,7 +1065,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           </div>
           <div className="cmdk-brand">
             <span className="cmdk-brand-mark" aria-hidden="true" />
-            MoteDesk
+            MoteBench
           </div>
         </div>
       </div>

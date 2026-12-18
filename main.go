@@ -14,13 +14,13 @@ import (
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 
-	"github.com/zhimoe/mote-desk/internal/audit"
-	"github.com/zhimoe/mote-desk/internal/checkpoint"
-	"github.com/zhimoe/mote-desk/internal/mote"
-	"github.com/zhimoe/mote-desk/internal/moteconfig"
-	"github.com/zhimoe/mote-desk/internal/scheduler"
-	"github.com/zhimoe/mote-desk/internal/terminal"
-	"github.com/zhimoe/mote-desk/internal/workspace"
+	"github.com/zhimoe/mote-bench/internal/audit"
+	"github.com/zhimoe/mote-bench/internal/checkpoint"
+	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
+	"github.com/zhimoe/mote-bench/internal/scheduler"
+	"github.com/zhimoe/mote-bench/internal/terminal"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 //go:embed web/*
@@ -34,28 +34,19 @@ var (
 )
 
 func main() {
-	dir := strings.TrimSpace(os.Getenv("MOTE_DESK_DATA_DIR"))
+	dir := strings.TrimSpace(os.Getenv("MOTE_BENCH_DATA_DIR"))
 	if dir == "" {
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			log.Fatal(err)
 		}
-		dir = filepath.Join(configDir, "MoteDesk")
-		// Migrate data written by earlier builds that used a spaced folder name.
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			legacy := filepath.Join(configDir, "Mote Desk")
-			if info, statErr := os.Stat(legacy); statErr == nil && info.IsDir() {
-				if renameErr := os.Rename(legacy, dir); renameErr != nil {
-					dir = legacy
-				}
-			}
-		}
+		dir = filepath.Join(configDir, "MoteBench")
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	mygo.App.SetName("MoteDesk")
+	mygo.App.SetName("MoteBench")
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
@@ -172,7 +163,7 @@ func main() {
 		return env
 	}
 
-	// MoteDesk defaults to its light theme; tell MyGo so native chrome (the
+	// MoteBench defaults to its light theme; tell MyGo so native chrome (the
 	// traffic lights, dialogs, scrollbars) matches instead of following a dark
 	// system appearance over a light page.
 	mygo.Theme.SetSource(mygo.ThemeLight)
@@ -192,7 +183,7 @@ func main() {
 			go desktop.schedules.Start(ctx)
 		}
 		options := mygo.WindowOptions{
-			Title: "MoteDesk", URL: "/",
+			Title: "MoteBench", URL: "/",
 			Width: 1360, Height: 860, MinWidth: 960, MinHeight: 620,
 			BackgroundColor: "light-dark(#f6f5f4, #131314)",
 			// Keep the agent timeline, terminal renderer, and streaming UI live
@@ -200,7 +191,7 @@ func main() {
 			Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 		}
 		if runtime.GOOS == "darwin" {
-			// Match niya-desk's native hidden title bar: MyGo positions the
+			// Match niya-bench's native hidden title bar: MyGo positions the
 			// classic traffic lights and exposes --mygo-titlebar-* variables.
 			options.TitleBarStyle = mygo.TitleBarHidden
 			options.TrafficLightPosition = &mygo.Point{X: 12, Y: 16}
@@ -269,11 +260,11 @@ func resourcesDir() string {
 
 func showWebViewError(desktop *Desktop) {
 	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Title: "MoteDesk",
+		Title: "MoteBench",
 		Type:  mygo.MessageError,
 		Message: desktop.nativeLabel(
-			"请安装 Microsoft Edge WebView2 运行时，然后重新打开 MoteDesk。",
-			"Install the Microsoft Edge WebView2 Runtime, then reopen MoteDesk.",
+			"请安装 Microsoft Edge WebView2 运行时，然后重新打开 MoteBench。",
+			"Install the Microsoft Edge WebView2 Runtime, then reopen MoteBench.",
 		),
 		Buttons:      []string{desktop.nativeLabel("打开下载页", "Open download page"), desktop.nativeLabel("关闭", "Close")},
 		CancelButton: 1,

@@ -17,9 +17,9 @@ import (
 
 func testMoteBinary(t *testing.T) string {
 	t.Helper()
-	candidates := []string{os.Getenv("MOTE_DESK_MOTE"), filepath.Join("..", "..", "..", "mote", "bin", "mote")}
+	candidates := []string{os.Getenv("MOTE_BENCH_MOTE"), filepath.Join("..", "..", "..", "mote", "bin", "mote")}
 	if runtime.GOOS == "windows" {
-		candidates = append([]string{os.Getenv("MOTE_DESK_MOTE"), filepath.Join("..", "..", "..", "mote", "bin", "mote.exe")}, candidates...)
+		candidates = append([]string{os.Getenv("MOTE_BENCH_MOTE"), filepath.Join("..", "..", "..", "mote", "bin", "mote.exe")}, candidates...)
 	}
 	for _, c := range candidates {
 		if c == "" {
@@ -29,7 +29,7 @@ func testMoteBinary(t *testing.T) string {
 			return abs
 		}
 	}
-	t.Skip("real mote binary not available (set MOTE_DESK_MOTE)")
+	t.Skip("real mote binary not available (set MOTE_BENCH_MOTE)")
 	return ""
 }
 
@@ -104,7 +104,7 @@ func TestServeLifecycle(t *testing.T) {
 	t.Setenv("MOTE_CONFIG_DIR", cfgDir)
 	t.Setenv("MOTE_DATA_DIR", dataDir)
 	t.Setenv("MOCK_MODEL_KEY", "test-key")
-	t.Setenv("MOTE_DESK_MOTE", bin)
+	t.Setenv("MOTE_BENCH_MOTE", bin)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -281,7 +281,7 @@ func TestApprovalFlow(t *testing.T) {
 	t.Setenv("MOTE_CONFIG_DIR", cfgDir)
 	t.Setenv("MOTE_DATA_DIR", dataDir)
 	t.Setenv("MOCK_MODEL_KEY", "test-key")
-	t.Setenv("MOTE_DESK_MOTE", bin)
+	t.Setenv("MOTE_BENCH_MOTE", bin)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -382,7 +382,7 @@ func TestBundledRuntimeExtraction(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		t.Setenv("MOTE_DESK_MOTE", "")
+		t.Setenv("MOTE_BENCH_MOTE", "")
 		dataDir := filepath.Join(tmp, "appdata")
 		mgr := NewManager(dataDir, resDir)
 		mgr.SetBinary("")
