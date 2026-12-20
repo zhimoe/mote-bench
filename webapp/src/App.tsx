@@ -32,6 +32,7 @@ import {
   emptyRuntime,
   lastAssistantSnippet,
   messageFromPrompt,
+  reconcilePendingUser,
   runtimeFromSnapshot,
   type RuntimeState,
 } from "./lib/runtime";
@@ -47,7 +48,6 @@ import type {
   PlanItem,
   PromptRequest,
   ProvidersState,
-  QueuedPrompt,
   RuntimeSettings,
   Session,
   SessionState,
@@ -229,11 +229,6 @@ export default function App() {
     runtimesRef.current = next;
     setRuntimes(next);
   }, []);
-  // Queued follow-up prompts disappear from the queue right before the kernel
-  // promotes them into a new turn whose turn_id equals the queue item id.
-  // Remember removed items briefly so the promoted user message is rendered
-  // immediately instead of waiting for the next history refresh.
-  const promotedQueueRef = useRef<Map<string, Record<string, QueuedPrompt>>>(new Map());
   const historySeqRef = useRef<Record<string, number>>({});
 
   const [statusByKey, setStatusByKey] = useState<Record<string, SessionStatusKind>>({});
@@ -1163,9 +1158,8 @@ export default function App() {
         const next: RuntimeState = { ...rt };
         if (history) {
           const persisted = history.messages || [];
-          const lastUsers = new Set(persisted.filter((m) => m.role === "user").slice(-12).map((m) => (m.content || "").trim()));
           next.messages = persisted;
-          next.pendingUser = (rt.pendingUser || []).filter((m) => !lastUsers.has((m.content || "").trim()));
+          next.pendingUser = reconcilePendingUser(rt.pendingUser || [], persisted);
           next.lastSeq = history.lastSeq;
           if (!rt.busy) {
             next.segments = [];
@@ -1240,22 +1234,6 @@ export default function App() {
       if (!ev) return;
       const cur = runtimesRef.current[key];
       if (!cur) return;
-      if (ev.type === "queue_update") {
-        const prevFollow = cur.queue?.followup || [];
-        const nextFollow = Array.isArray(ev.payload?.followup) ? (ev.payload!.followup as QueuedPrompt[]) : [];
-        const nextIds = new Set(nextFollow.map((item) => item?.id).filter(Boolean));
-        const bucket = promotedQueueRef.current.get(key) || {};
-        let changed = false;
-        for (const item of prevFollow) {
-          if (item?.id && !nextIds.has(item.id)) {
-            bucket[item.id] = item;
-            changed = true;
-          }
-        }
-        if (changed) {
-          promotedQueueRef.current.set(key, bucket);
-        }
-      }
       const nextRt = applySessionEvent(cur, ev);
       updateRuntimes((p) => {
         if (!p[key]) return p;
@@ -1265,22 +1243,6 @@ export default function App() {
       const isActive = Boolean(activeTab && activeTab.sessionId === sid && sameDir(activeTab.directory, dir));
 
       if (ev.type === "turn_start") {
-        const turnId = ev.turn_id || "";
-        const bucket = promotedQueueRef.current.get(key);
-        const promoted = turnId && bucket ? bucket[turnId] : undefined;
-        if (promoted) {
-          delete bucket![turnId];
-          const promotedMsg = messageFromPrompt(sid, promoted.text, promoted.images);
-          updateRuntimes((p) => {
-            const rt = p[key];
-            if (!rt) return p;
-            const exists = (rt.messages || []).some(
-              (m) => m.role === "user" && (m.content || "").trim() === (promoted.text || "").trim(),
-            );
-            if (exists) return p;
-            return { ...p, [key]: { ...rt, pendingUser: [...(rt.pendingUser || []), promotedMsg] } };
-          });
-        }
         setStatusByKey((prev) => {
           const sk = sKey(dir, sid);
           const n = { ...prev };

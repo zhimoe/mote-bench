@@ -10,6 +10,8 @@
 # Env overrides:
 #   RG_BIN / FD_BIN              copy specific local binaries for this target
 #   RG_VERSION / FD_VERSION      pinned release versions (defaults below)
+#   RG_SHA256 / FD_SHA256        expected archive SHA-256 (required when overriding versions)
+#   MOTE_TOOLS_ALLOW_UNVERIFIED=1 allow unpinned versions without SHA-256
 #   MOTE_TOOLS_CACHE_DIR         download cache (default .cache/tools)
 #   MOTE_TOOLS_PREFER_LOCAL=1    prefer matching host binaries over downloads
 set -euo pipefail
@@ -78,43 +80,91 @@ ensure_license() {
   fi
 }
 
-fetch_and_extract() {
-  local tool="$1" version="$2" asset="$3" binary="$4" dest="$5"
+sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    echo "error: neither sha256sum nor shasum is available" >&2
+    return 1
+  fi
+}
+
+pinned_sha256() {
+  case "$1" in
+    ripgrep-14.1.1-aarch64-apple-darwin.tar.gz) echo "24ad76777745fbff131c8fbc466742b011f925bfa4fffa2ded6def23b5b937be" ;;
+    ripgrep-14.1.1-x86_64-pc-windows-msvc.zip) echo "d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1" ;;
+    fd-v10.2.0-aarch64-apple-darwin.tar.gz) echo "ae6327ba8c9a487cd63edd8bddd97da0207887a66d61e067dfe80c1430c5ae36" ;;
+    fd-v10.2.0-x86_64-pc-windows-msvc.zip) echo "92ac9e6b0a0c6ecdab638ffe210dc786403fff4c66373604cf70df27be45e4fe" ;;
+    *) echo "" ;;
+  esac
+}
+
+verify_sha256() {
+  local file="$1" asset="$2" expected="$3"
+  if [[ -z "$expected" ]]; then
+    expected="$(pinned_sha256 "$asset")"
+  fi
+  if [[ -z "$expected" ]]; then
+    if [[ "${MOTE_TOOLS_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+      echo "warning: skipping SHA-256 verification for unpinned asset $asset" >&2
+      return 0
+    fi
+    echo "error: no pinned SHA-256 for $asset (set RG_SHA256/FD_SHA256 or MOTE_TOOLS_ALLOW_UNVERIFIED=1)" >&2
+    return 1
+  fi
+  local actual
+  actual="$(sha256_file "$file")" || return 1
+  if [[ "$actual" != "$expected" ]]; then
+    echo "error: SHA-256 mismatch for $asset: got $actual, want $expected" >&2
+    return 1
+  fi
+}
+
+# Bash disables errexit inside an if condition. Propagate each failure.
+fetch_and_extract() (
+  local tool="$1" version="$2" asset="$3" binary="$4" dest="$5" repo="$6" tag="$7" expected_sha="${8:-}"
   local cache="$CACHE_DIR"
-  mkdir -p "$cache"
+  mkdir -p "$cache" || return 1
   local archive="$cache/$asset"
+  local tmp part="" staged=""
+  tmp="$(mktemp -d)" || return 1
+  trap 'rm -rf "$tmp"; if [[ -n "$part" ]]; then rm -f "$part"; fi; if [[ -n "$staged" ]]; then rm -f "$staged"; fi' EXIT
   if [[ ! -s "$archive" ]]; then
     echo "==> downloading $tool $version ($asset)" >&2
-    curl -fsSL --retry 3 --max-time 180 "https://github.com/${6}/releases/download/${7}/${asset}" -o "$archive"
+    part="$(mktemp "$archive.XXXXXX")" || return 1
+    curl -fsSL --retry 3 --max-time 180 "https://github.com/${repo}/releases/download/${tag}/${asset}" -o "$part" || return 1
   fi
-  local tmp
-  tmp="$(mktemp -d)"
+  local src="$archive"
+  if [[ -n "$part" ]]; then src="$part"; fi
+  verify_sha256 "$src" "$asset" "$expected_sha" || return 1
   case "$archive" in
     *.zip)
       if command -v unzip >/dev/null 2>&1; then
-        unzip -qo "$archive" -d "$tmp"
+        unzip -qo "$src" -d "$tmp" || return 1
       else
-        tar -xf "$archive" -C "$tmp"
+        tar -xf "$src" -C "$tmp" || return 1
       fi
       ;;
-    *) tar -xzf "$archive" -C "$tmp" ;;
+    *) tar -xzf "$src" -C "$tmp" || return 1 ;;
   esac
   local found
   found="$(find "$tmp" -type f -name "$binary" | head -n 1 || true)"
-  if [[ -z "$found" ]]; then
-    rm -rf "$tmp"
+  if [[ -z "$found" || ! -s "$found" ]]; then
     echo "error: $binary not found in $asset" >&2
     return 1
   fi
-  cp "$found" "$dest"
-  chmod 755 "$dest"
-  rm -rf "$tmp"
-}
+  if [[ -n "$part" ]]; then mv -f "$part" "$archive" || return 1; fi
+  staged="$(mktemp "$dest.XXXXXX")" || return 1
+  cp "$found" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$dest"
+)
 
 yes_no() { [[ "$1" == "1" ]]; }
 
 install_tool() {
-  local tool="$1" version="$2" repo="$3" tag="$4" asset="$5" binary="$6" dest="$7" local_override="$8" local_name="$9"
+  local tool="$1" version="$2" repo="$3" tag="$4" asset="$5" binary="$6" dest="$7" local_override="$8" local_name="$9" expected_sha="${10:-}"
   if [[ -x "$dest" && "$FORCE" -ne 1 ]]; then
     echo "==> $tool already present: $dest"
     return 0
@@ -135,7 +185,7 @@ install_tool() {
     echo "==> copied local $tool -> $dest"
     return 0
   fi
-  if fetch_and_extract "$tool" "$version" "$asset" "$binary" "$dest" "$repo" "$tag"; then
+  if fetch_and_extract "$tool" "$version" "$asset" "$binary" "$dest" "$repo" "$tag" "$expected_sha"; then
     echo "==> packaged $tool $version -> $dest"
     return 0
   fi
@@ -156,8 +206,8 @@ if [[ "$TARGET_OS" == "windows" ]]; then
   fd_asset="fd-v${FD_VERSION}-${fd_target}.zip"
 fi
 
-install_tool "ripgrep" "$RG_VERSION" "BurntSushi/ripgrep" "${RG_VERSION}" "$rg_asset" "rg${exe}" "$out/rg${exe}" "${RG_BIN:-}" "rg"
-install_tool "fd" "$FD_VERSION" "sharkdp/fd" "v${FD_VERSION}" "$fd_asset" "fd${exe}" "$out/fd${exe}" "${FD_BIN:-}" "fd"
+install_tool "ripgrep" "$RG_VERSION" "BurntSushi/ripgrep" "${RG_VERSION}" "$rg_asset" "rg${exe}" "$out/rg${exe}" "${RG_BIN:-}" "rg" "${RG_SHA256:-}"
+install_tool "fd" "$FD_VERSION" "sharkdp/fd" "v${FD_VERSION}" "$fd_asset" "fd${exe}" "$out/fd${exe}" "${FD_BIN:-}" "fd" "${FD_SHA256:-}"
 
 ensure_license "ripgrep-LICENSE-MIT.txt" "https://raw.githubusercontent.com/BurntSushi/ripgrep/${RG_VERSION}/LICENSE-MIT"
 ensure_license "ripgrep-COPYING.txt" "https://raw.githubusercontent.com/BurntSushi/ripgrep/${RG_VERSION}/COPYING"

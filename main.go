@@ -54,9 +54,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := folders.TrustExistingDefault(); err != nil {
-		log.Printf("workspace trust default: %v", err)
-	}
 	prefs, err := loadPreferences(dir)
 	if err != nil {
 		log.Fatal(err)
@@ -70,9 +67,6 @@ func main() {
 	moteCfg, err := moteconfig.Open()
 	if err != nil {
 		log.Fatal(err)
-	}
-	if err := moteconfig.EnsurePrivateNetDefault(); err != nil {
-		log.Printf("private network default: %v", err)
 	}
 	moteManager := mote.NewManager(dir, resourcesDir())
 	moteManager.SetBinary(prefs.motePath)

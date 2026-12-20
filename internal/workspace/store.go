@@ -101,47 +101,15 @@ func (s *Store) add(path string, folder Folder) (Folder, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, existing := range s.folders {
+	for _, existing := range s.folders {
 		if existing.Directory == real {
-			if folder.Trusted && !existing.Trusted {
-				next := slices.Clone(s.folders)
-				next[i].Trusted = true
-				if err := s.save(next); err != nil {
-					return Folder{}, err
-				}
-				return next[i], nil
-			}
+			// A picker selection must not undo a previous revocation.
 			return existing, nil
 		}
 	}
 	folder.Directory = real
 	folder.Name = filepath.Base(real)
 	return folder, s.save(append(slices.Clone(s.folders), folder))
-}
-
-// TrustExistingDefault trusts workspaces registered before user-selected
-// folders became trusted by default. A marker keeps later opt-outs respected.
-func (s *Store) TrustExistingDefault() error {
-	marker := filepath.Join(s.Dir(), ".workspace-trust-default-v1")
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := slices.Clone(s.folders)
-	changed := false
-	for i := range next {
-		if !next[i].Trusted {
-			next[i].Trusted = true
-			changed = true
-		}
-	}
-	if changed {
-		if err := s.save(next); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(marker, []byte("1\n"), 0o600)
 }
 
 func (s *Store) Rename(path, name string) error {

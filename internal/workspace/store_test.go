@@ -242,34 +242,19 @@ func TestStoreAddTrustedAndDefaultMigration(t *testing.T) {
 	if err != nil || legacy.Trusted {
 		t.Fatalf("Add should stay untrusted: %+v, %v", legacy, err)
 	}
-	upgraded, err := store.AddTrusted(legacyDir)
-	if err != nil || !upgraded.Trusted || !store.Trusted(upgraded.Directory) {
-		t.Fatalf("AddTrusted existing untrusted = %+v, %v", upgraded, err)
+	if err := store.SetTrusted(folder.Directory, false); err != nil {
+		t.Fatal(err)
 	}
-
-	// Migration trusts existing workspaces once and then respects opt-outs.
-	migDir := t.TempDir()
-	migStore, err := Open(migDir)
+	reopened, err := Open(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := migStore.Add(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := migStore.TrustExistingDefault(); err != nil {
-		t.Fatal(err)
-	}
-	if !migStore.Trusted(old.Directory) {
-		t.Fatal("existing workspace was not trusted by migration")
-	}
-	if err := migStore.SetTrusted(old.Directory, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := migStore.TrustExistingDefault(); err != nil {
-		t.Fatal(err)
-	}
-	if migStore.Trusted(old.Directory) {
-		t.Fatal("migration marker did not preserve later opt-out")
+	for _, dir := range []string{folder.Directory, legacy.Directory} {
+		if reopened.Trusted(dir) {
+			t.Fatal("reopening elevated trust")
+		}
+		if again, err := reopened.AddTrusted(dir); err != nil || again.Trusted {
+			t.Fatalf("picker changed existing trust: %+v %v", again, err)
+		}
 	}
 }

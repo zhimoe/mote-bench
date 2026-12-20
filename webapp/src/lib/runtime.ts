@@ -73,6 +73,7 @@ export interface RuntimeState {
   plan: PlanItem[];
   approvals: ApprovalPending[];
   asks: AskPending[];
+  promotion?: QueuedPrompt;
   queue: { steering: QueuedPrompt[]; followup: QueuedPrompt[] };
   connection: ConnectionState;
   connectionMessage?: string;
@@ -174,6 +175,15 @@ function normalizeQueued(raw: unknown): QueuedPrompt[] {
   return raw.filter((x) => x && typeof x === "object") as QueuedPrompt[];
 }
 
+export function reconcilePendingUser(pendingUser: Message[], persisted: Message[]): Message[] {
+  if (!pendingUser.length) return [];
+  const persistedIds = new Set(persisted.map((m) => m.id));
+  const lastUsers = new Set(persisted.filter((m) => m.role === "user").slice(-12).map((m) => (m.content || "").trim()));
+  return pendingUser.filter((m) =>
+    m.id.startsWith("optimistic-") ? !lastUsers.has((m.content || "").trim()) : !persistedIds.has(m.id),
+  );
+}
+
 export function runtimeFromSnapshot(
   dir: string,
   sessionId: string,
@@ -182,11 +192,7 @@ export function runtimeFromSnapshot(
   optimistic?: Message | null,
 ): RuntimeState {
   const messages = history.messages || [];
-  const pendingUser: Message[] = [];
-  if (optimistic) {
-    const has = messages.some((m) => m.role === "user" && m.content === optimistic.content);
-    if (!has) pendingUser.push(optimistic);
-  }
+  const pendingUser = optimistic ? reconcilePendingUser([optimistic], messages) : [];
   const approvals = (state.pending_approvals || []).map((ev) => approvalFromPayload(ev.payload));
   const asks = (state.pending_asks || []).map((ev) => askFromPayload(ev.payload));
   const draftText = state.draft || history.draft || "";
@@ -272,6 +278,21 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
   const next: RuntimeState = { ...rt };
   switch (ev.type) {
     case "turn_start": {
+      const item = rt.promotion;
+      const userMsgId = typeof p.user_message_id === "string" && p.user_message_id ? p.user_message_id : "";
+      next.promotion = undefined;
+      if (item && item.id === ev.turn_id) {
+        const msg = messageFromPrompt(rt.sessionId, item.text, item.images);
+        if (userMsgId) msg.id = userMsgId;
+        if (![...rt.messages, ...rt.pendingUser].some((m) => m.id === msg.id)) {
+          next.pendingUser = [...rt.pendingUser, msg];
+        }
+      } else if (userMsgId && !rt.messages.some((m) => m.id === userMsgId) && !rt.pendingUser.some((m) => m.id === userMsgId)) {
+        const idx = rt.pendingUser.findIndex((m) => m.id.startsWith("optimistic-"));
+        if (idx >= 0) {
+          next.pendingUser = rt.pendingUser.map((m, i) => (i === idx ? { ...m, id: userMsgId } : m));
+        }
+      }
       next.busy = true;
       next.stopping = false;
       next.activeTurnId = ev.turn_id || rt.activeTurnId;
@@ -388,10 +409,19 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
       break;
     }
     case "queue_update": {
+      if (p.resync_required) break;
       next.queue = {
         steering: normalizeQueued(p.steering),
         followup: normalizeQueued(p.followup),
       };
+      // Older kernels omit promoted_id. Keep at most one candidate until turn_start.
+      if (p.promoted_id) {
+        next.promotion = rt.queue.followup.find((q) => q.id === p.promoted_id) ??
+          (rt.promotion?.id === p.promoted_id ? rt.promotion : undefined);
+      } else if (p.promoted_id === undefined) {
+        const ids = new Set(next.queue.followup.map((q) => q.id));
+        next.promotion = rt.queue.followup.find((q) => !ids.has(q.id)) ?? rt.promotion;
+      }
       break;
     }
     case "usage": {

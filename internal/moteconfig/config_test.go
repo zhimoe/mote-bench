@@ -267,23 +267,17 @@ func TestAllowPrivateNetDefaultAndMigration(t *testing.T) {
 	if err != nil || settings.AllowPrivateNet {
 		t.Fatalf("explicit false should be respected: %+v, %v", settings, err)
 	}
-	// Legacy config saved by the old default is migrated once.
-	if err := EnsurePrivateNetDefault(); err != nil {
+	if err := s.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	settings, _ = s.ReadSettings()
-	if !settings.AllowPrivateNet {
-		t.Fatal("legacy config was not migrated to allow_private_net=true")
-	}
-	// The marker prevents re-enabling after the user opts out later.
-	if err := os.WriteFile(ConfigPath(), []byte(`{"permissions":{"mode":"auto","allow_private_net":false}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsurePrivateNetDefault(); err != nil {
-		t.Fatal(err)
-	}
-	settings, _ = s.ReadSettings()
-	if settings.AllowPrivateNet {
-		t.Fatal("marker should prevent repeated migration")
+	for range 2 {
+		reopened, err := Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := reopened.ReadSettings()
+		if err != nil || got.AllowPrivateNet {
+			t.Fatalf("lost opt-out on reopen: %+v %v", got, err)
+		}
 	}
 }
