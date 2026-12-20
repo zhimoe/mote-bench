@@ -422,37 +422,14 @@ export function Composer(props: ComposerProps) {
 
   const slashMatches = useMemo(() => {
     const query = mention?.kind === "slash" ? mention.query.toLowerCase() : "";
-    const enabledSkills = (skills || [])
-      .filter((s) => s.enabled !== false)
-      .filter(
-        (s) =>
-          !query ||
-          s.name.toLowerCase().includes(query) ||
-          s.dir.toLowerCase().includes(query) ||
-          (s.description || "").toLowerCase().includes(query),
-      )
-      .slice(0, 8)
-      .map((s) => ({
-        id: `skill:${s.scope}:${s.dir || s.name}`,
-        label: s.name || s.dir,
-        desc: s.description || "Agent Skill",
-        sourceTag: skillSourceLabel(s.scope),
-        icon: <BookOpen size={14} />,
-        kind: "skill" as const,
-        skill: s,
-      }));
-    const customs = (commands || [])
-      .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
-      .slice(0, 6)
-      .map((c) => ({
-        id: `cmd:${c.name}`,
-        label: `/${c.name}`,
-        desc: c.description || "自定义命令",
-        sourceTag: "命令",
-        icon: <Slash size={14} />,
-        kind: "command" as const,
-        command: c,
-      }));
+    const matchRank = (keys: string[], label: string): number => {
+      if (!query) return 0;
+      const loweredKeys = keys.map((k) => k.toLowerCase());
+      if (loweredKeys.some((k) => k === query)) return 0;
+      if (loweredKeys.some((k) => k.startsWith(query))) return 1;
+      if (loweredKeys.some((k) => k.includes(query)) || label.toLowerCase().includes(query)) return 2;
+      return 3;
+    };
     const available = sessionId ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => !["compact", "export", "fork"].includes(c.id));
     const builtins = available
       .filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query))
@@ -463,8 +440,48 @@ export function Composer(props: ComposerProps) {
         sourceTag: undefined as string | undefined,
         icon: c.icon,
         kind: "builtin" as const,
+        rank: matchRank([c.id], c.label),
+        groupOrder: 0,
       }));
-    return [...enabledSkills, ...customs, ...builtins].slice(0, 16);
+    const enabledSkills = (skills || [])
+      .filter((s) => s.enabled !== false)
+      .filter(
+        (s) =>
+          !query ||
+          s.name.toLowerCase().includes(query) ||
+          s.dir.toLowerCase().includes(query) ||
+          (s.description || "").toLowerCase().includes(query),
+      )
+      .map((s) => ({
+        id: `skill:${s.scope}:${s.dir || s.name}`,
+        label: s.name || s.dir,
+        desc: s.description || "Agent Skill",
+        sourceTag: skillSourceLabel(s.scope),
+        icon: <BookOpen size={14} />,
+        kind: "skill" as const,
+        skill: s,
+        rank: matchRank([s.name || "", s.dir || ""], s.name || s.dir || ""),
+        groupOrder: 1,
+      }));
+    const customs = (commands || [])
+      .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
+      .map((c) => ({
+        id: `cmd:${c.name}`,
+        label: `/${c.name}`,
+        desc: c.description || "自定义命令",
+        sourceTag: "命令",
+        icon: <Slash size={14} />,
+        kind: "command" as const,
+        command: c,
+        rank: matchRank([c.name], c.name),
+        groupOrder: 2,
+      }));
+    if (!query) {
+      return [...builtins, ...enabledSkills.slice(0, 8), ...customs.slice(0, 6)].slice(0, 16);
+    }
+    return [...builtins, ...enabledSkills, ...customs]
+      .sort((a, b) => a.rank - b.rank || a.groupOrder - b.groupOrder)
+      .slice(0, 16);
   }, [mention, commands, skills, sessionId]);
 
   const loadFiles = useCallback(async () => {
