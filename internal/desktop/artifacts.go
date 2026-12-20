@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"github.com/zhimoe/mote-bench/internal/mote"
+	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
 func (d *Desktop) Artifacts(ctx context.Context, dir, id string) ([]mote.Artifact, error) {
@@ -29,13 +30,14 @@ func (d *Desktop) Artifacts(ctx context.Context, dir, id string) ([]mote.Artifac
 }
 
 type ArtifactPreview struct {
-	Name      string `json:"name"`
-	Text      string `json:"text"`
-	Binary    bool   `json:"binary"`
-	Truncated bool   `json:"truncated"`
-	Size      int    `json:"size"`
-	Kind      string `json:"kind"`
-	DataURL   string `json:"dataUrl,omitempty"`
+	Name      string                   `json:"name"`
+	Text      string                   `json:"text"`
+	Binary    bool                     `json:"binary"`
+	Truncated bool                     `json:"truncated"`
+	Size      int                      `json:"size"`
+	Kind      string                   `json:"kind"`
+	DataURL   string                   `json:"dataUrl,omitempty"`
+	Sheets    []workspace.SheetPreview `json:"sheets,omitempty"`
 }
 
 func isTextName(name string) bool {
@@ -166,10 +168,36 @@ func (d *Desktop) WorkspaceAttachmentPreview(dir, path string) (ArtifactPreview,
 func previewAttachment(name string, data []byte) (ArtifactPreview, error) {
 	out := ArtifactPreview{Size: len(data), Name: name}
 	ext := strings.ToLower(filepath.Ext(name))
+	if workspace.IsSpreadsheetName(name) {
+		sheets, err := workspace.ParseSpreadsheet(name, data)
+		if err == nil && len(sheets) > 0 {
+			out.Kind = "spreadsheet"
+			out.Sheets = sheets
+			return out, nil
+		}
+		out.Binary = true
+		out.Kind = "binary"
+		return out, nil
+	}
+	if ext == ".svg" && len(data) <= artifactMediaLimit {
+		out.Kind = "svg"
+		out.DataURL = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(data)
+		if utf8.Valid(data) && !strings.ContainsRune(string(data), 0) {
+			const svgLimit = 256 << 10
+			raw := data
+			if len(raw) > svgLimit {
+				raw = raw[:svgLimit]
+				for !utf8.Valid(raw) && len(raw) > 0 {
+					raw = raw[:len(raw)-1]
+				}
+				out.Truncated = true
+			}
+			out.Text = string(raw)
+		}
+		return out, nil
+	}
 	if mime, ok := artifactBinaryMime(name); ok && len(data) <= artifactMediaLimit {
-		if ext == ".svg" {
-			out.Kind = "image"
-		} else if ext == ".pdf" {
+		if ext == ".pdf" {
 			out.Kind = "pdf"
 		} else {
 			out.Kind = "image"
@@ -177,11 +205,18 @@ func previewAttachment(name string, data []byte) (ArtifactPreview, error) {
 		out.DataURL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 		return out, nil
 	}
-	if ext == ".html" || ext == ".htm" {
+	limit := 64 << 10
+	switch ext {
+	case ".html", ".htm":
 		out.Kind = "html"
-	} else if ext == ".md" || ext == ".markdown" || ext == ".mdx" {
+		limit = 512 << 10
+	case ".mmd", ".mermaid":
+		out.Kind = "mermaid"
+		limit = 256 << 10
+	case ".md", ".markdown", ".mdx":
 		out.Kind = "markdown"
-	} else {
+		limit = 256 << 10
+	default:
 		out.Kind = "text"
 	}
 	if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
@@ -189,7 +224,6 @@ func previewAttachment(name string, data []byte) (ArtifactPreview, error) {
 		out.Kind = "binary"
 		return out, nil
 	}
-	const limit = 64 << 10
 	if len(data) > limit {
 		data = data[:limit]
 		for !utf8.Valid(data) && len(data) > 0 {

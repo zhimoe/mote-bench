@@ -36,6 +36,8 @@ import {
   PaneError,
   errText,
 } from "./shared";
+import { SpreadsheetPreview } from "./SpreadsheetPreview";
+import { MermaidFrame, SandboxedPreview, extractMermaidBlocks } from "./SandboxedPreview";
 
 export interface ArtifactsPanelProps {
   dir: string;
@@ -60,7 +62,7 @@ function ArtifactGlyph({ name, size = 17 }: { name: string; size?: number }) {
   } else if (["json", "jsonl", "ndjson"].includes(ext)) {
     Icon = FileJson;
     cls = "kind-json";
-  } else if (["md", "txt", "log", "pdf", "xml", "yaml", "yml"].includes(ext)) {
+  } else if (["md", "txt", "log", "pdf", "xml", "yaml", "yml", "mmd", "mermaid"].includes(ext)) {
     Icon = FileText;
     cls = "kind-text";
   }
@@ -500,18 +502,30 @@ export function ArtifactsPanel({
                         重试
                       </Button>
                     </div>
+                  ) : previewData.data?.kind === "spreadsheet" && previewData.data?.sheets ? (
+                    <SpreadsheetPreview sheets={previewData.data.sheets} />
                   ) : previewData.data?.kind === "image" && previewData.data?.dataUrl ? (
                     <div className="art-media">
                       <img src={previewData.data.dataUrl} alt={previewName || "图片产物"} />
                     </div>
                   ) : previewData.data?.kind === "pdf" && previewData.data?.dataUrl ? (
                     <PdfPreview dataUrl={previewData.data.dataUrl} name={previewName} />
-                  ) : previewData.data?.kind === "html" ? (
-                    <iframe
-                      className="art-frame art-html-frame"
-                      sandbox=""
-                      srcDoc={previewData.data.text || ""}
-                      title={previewName || "HTML 预览"}
+                  ) : previewData.data?.kind === "html" ||
+                    previewData.data?.kind === "svg" ||
+                    previewData.data?.kind === "mermaid" ||
+                    /\.(mmd|mermaid)$/i.test(previewName) ? (
+                    <SandboxedPreview
+                      kind={
+                        previewData.data?.kind === "html"
+                          ? "html"
+                          : previewData.data?.kind === "svg"
+                            ? "svg"
+                            : "mermaid"
+                      }
+                      name={previewName}
+                      text={previewData.data?.text || ""}
+                      dataUrl={previewData.data?.dataUrl}
+                      truncated={previewData.data?.truncated}
                     />
                   ) : previewData.data?.binary ? (
                     <EmptyState
@@ -533,7 +547,15 @@ export function ArtifactsPanel({
                         </div>
                       )}
                       {previewData.data?.kind === "markdown" || isMarkdownName(previewName) ? (
-                        <Markdown text={previewData.data?.text || ""} className="art-md" />
+                        <div className="art-md-wrap">
+                          <Markdown text={previewData.data?.text || ""} className="art-md" />
+                          {extractMermaidBlocks(previewData.data?.text || "").map((block, idx) => (
+                            <div key={idx} className="art-md-mermaid">
+                              <div className="art-md-mermaid-head">Mermaid 图表 #{idx + 1}</div>
+                              <MermaidFrame code={block} title={`Mermaid 图表 ${idx + 1}`} />
+                            </div>
+                          ))}
+                        </div>
                       ) : (
                         <pre className="art-pre mono selectable">{previewData.data?.text || ""}</pre>
                       )}

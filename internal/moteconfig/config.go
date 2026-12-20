@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -76,7 +77,78 @@ func DataDir() string {
 
 func ConfigPath() string      { return filepath.Join(ConfigDir(), "config.json") }
 func CredentialsPath() string { return filepath.Join(ConfigDir(), "credentials.json") }
-func SessionDBPath() string   { return filepath.Join(DataDir(), "mote.db") }
+func SessionDBPath() string { return filepath.Join(DataDir(), "mote.db") }
+
+// DefaultBrowserProfileDir matches Mote's default persistent Chrome profile path.
+func DefaultBrowserProfileDir() string {
+	home, _ := os.UserHomeDir()
+	return BrowserProfileDirForOS(runtime.GOOS, DataDir(), os.Getenv("LOCALAPPDATA"), home)
+}
+
+// BrowserProfileDirForOS computes the persistent Chrome profile directory for
+// the given platform and environment directories.
+func BrowserProfileDirForOS(goos, dataDir, localAppData, home string) string {
+	joinWin := func(parts ...string) string {
+		var cleaned []string
+		for i, p := range parts {
+			p = strings.ReplaceAll(p, "/", `\`)
+			if i > 0 {
+				p = strings.TrimLeft(p, `\`)
+			}
+			if i < len(parts)-1 {
+				p = strings.TrimRight(p, `\`)
+			}
+			if p != "" {
+				cleaned = append(cleaned, p)
+			}
+		}
+		return strings.Join(cleaned, `\`)
+	}
+	if d := strings.TrimSpace(dataDir); d != "" {
+		if goos == "windows" {
+			return joinWin(d, "browser-profile")
+		}
+		return filepath.Join(d, "browser-profile")
+	}
+	if goos == "windows" && strings.TrimSpace(localAppData) != "" {
+		return joinWin(localAppData, "Mote", "browser-profile")
+	}
+	if h := strings.TrimSpace(home); h != "" {
+		if goos == "windows" {
+			return joinWin(h, ".local", "share", "mote", "browser-profile")
+		}
+		return filepath.Join(h, ".local", "share", "mote", "browser-profile")
+	}
+	if goos == "windows" {
+		return joinWin(".mote-data", "browser-profile")
+	}
+	return filepath.Join(".mote-data", "browser-profile")
+}
+
+// ResolveBrowserProfileDir expands a custom profile path or returns the default.
+func ResolveBrowserProfileDir(configured string) string {
+	p := strings.TrimSpace(configured)
+	if p == "" {
+		return DefaultBrowserProfileDir()
+	}
+	if p == "~" {
+		if h, err := os.UserHomeDir(); err == nil {
+			return h
+		}
+		return p
+	}
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, rest)
+		}
+	}
+	if rest, ok := strings.CutPrefix(p, `~\`); ok {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/")))
+		}
+	}
+	return p
+}
 
 type Store struct {
 	mu   sync.Mutex
@@ -778,11 +850,14 @@ type RuntimeSettings struct {
 	MaxSubagentDepth  int      `json:"maxSubagentDepth"`
 	MaxParallelTools  int      `json:"maxParallelTools"`
 	ShowThoughts      bool     `json:"showThoughts"`
-	WebFetchEnabled   bool     `json:"webFetchEnabled"`
-	WebSearchProvider string   `json:"webSearchProvider"`
-	WebBrowserEnabled bool     `json:"webBrowserEnabled"`
-	WebBrowserBinary  string   `json:"webBrowserBinary"`
-	PluginsEnabled    bool     `json:"pluginsEnabled"`
+	WebFetchEnabled          bool     `json:"webFetchEnabled"`
+	WebSearchProvider        string   `json:"webSearchProvider"`
+	WebBrowserEnabled        bool     `json:"webBrowserEnabled"`
+	WebBrowserBinary         string   `json:"webBrowserBinary"`
+	WebBrowserHeaded         bool     `json:"webBrowserHeaded"`
+	WebBrowserPersistProfile bool     `json:"webBrowserPersistProfile"`
+	WebBrowserProfileDir     string   `json:"webBrowserProfileDir"`
+	PluginsEnabled           bool     `json:"pluginsEnabled"`
 }
 
 func normalizePermissionMode(mode string) string {
@@ -843,11 +918,14 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 		MaxSubagentDepth:  cmp.Or(intVal(agent, "max_subagent_depth"), 2),
 		MaxParallelTools:  cmp.Or(intVal(agent, "max_parallel_tools"), 4),
 		ShowThoughts:      true,
-		WebFetchEnabled:   cmp.Or(boolVal(web, "fetch_enabled"), true),
-		WebSearchProvider: cmp.Or(stringVal(web, "search_provider"), "duckduckgo"),
-		WebBrowserEnabled: cmp.Or(boolVal(web, "browser_enabled"), true),
-		WebBrowserBinary:  cmp.Or(stringVal(web, "browser_binary"), "agent-browser"),
-		PluginsEnabled:    cmp.Or(boolVal(plugins, "enabled"), true),
+		WebFetchEnabled:          cmp.Or(boolVal(web, "fetch_enabled"), true),
+		WebSearchProvider:        cmp.Or(stringVal(web, "search_provider"), "duckduckgo"),
+		WebBrowserEnabled:        cmp.Or(boolVal(web, "browser_enabled"), true),
+		WebBrowserBinary:         cmp.Or(stringVal(web, "browser_binary"), "agent-browser"),
+		WebBrowserHeaded:         boolVal(web, "browser_headed"),
+		WebBrowserPersistProfile: true,
+		WebBrowserProfileDir:     stringVal(web, "browser_profile_dir"),
+		PluginsEnabled:           cmp.Or(boolVal(plugins, "enabled"), true),
 	}
 	if _, ok := raw["show_thoughts"]; ok {
 		out.ShowThoughts = boolVal(raw, "show_thoughts")
@@ -860,6 +938,9 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	}
 	if _, ok := web["browser_enabled"]; ok {
 		out.WebBrowserEnabled = boolVal(web, "browser_enabled")
+	}
+	if _, ok := web["browser_persist_profile"]; ok {
+		out.WebBrowserPersistProfile = boolVal(web, "browser_persist_profile")
 	}
 	if _, ok := plugins["enabled"]; ok {
 		out.PluginsEnabled = boolVal(plugins, "enabled")
@@ -933,6 +1014,13 @@ func (s *Store) SaveSettings(in RuntimeSettings) error {
 	web["search_provider"] = cmp.Or(strings.TrimSpace(in.WebSearchProvider), "duckduckgo")
 	web["browser_enabled"] = in.WebBrowserEnabled
 	web["browser_binary"] = strings.TrimSpace(in.WebBrowserBinary)
+	web["browser_headed"] = in.WebBrowserHeaded
+	web["browser_persist_profile"] = in.WebBrowserPersistProfile
+	if p := strings.TrimSpace(in.WebBrowserProfileDir); p != "" {
+		web["browser_profile_dir"] = p
+	} else {
+		delete(web, "browser_profile_dir")
+	}
 	raw["web"] = web
 	plugins, _ := raw["plugins"].(map[string]any)
 	if plugins == nil {
@@ -1169,4 +1257,64 @@ func (s *Store) SaveRawConfig(text string) error {
 	}
 	data = append(data, '\n')
 	return writeAtomic(s.path, data, 0o600)
+}
+
+// DisabledSkills reads config.json's disabled_skills list.
+func (s *Store) DisabledSkills() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readObject(s.path)
+	if err != nil {
+		return nil, err
+	}
+	return sliceStrings(raw["disabled_skills"]), nil
+}
+
+// ConfiguredSkillsDirs reads config.json's skills_dirs list.
+func (s *Store) ConfiguredSkillsDirs() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readObject(s.path)
+	if err != nil {
+		return nil, err
+	}
+	return sliceStrings(raw["skills_dirs"]), nil
+}
+
+// SetSkillEnabled toggles a skill name in config.json's disabled_skills list
+// without deleting its directory from disk.
+func (s *Store) SetSkillEnabled(name string, enabled bool) ([]string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil, errors.New("skill name is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readObject(s.path)
+	if err != nil {
+		return nil, err
+	}
+	current := sliceStrings(raw["disabled_skills"])
+	next := make([]string, 0, len(current)+1)
+	for _, entry := range current {
+		if strings.EqualFold(strings.TrimSpace(entry), trimmed) {
+			continue
+		}
+		if e := strings.TrimSpace(entry); e != "" {
+			next = append(next, e)
+		}
+	}
+	if !enabled {
+		next = append(next, trimmed)
+	}
+	slices.Sort(next)
+	if len(next) == 0 {
+		delete(raw, "disabled_skills")
+	} else {
+		raw["disabled_skills"] = next
+	}
+	if err := writeObject(s.path, raw); err != nil {
+		return nil, err
+	}
+	return next, nil
 }

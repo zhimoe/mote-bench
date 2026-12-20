@@ -29,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { call } from "../../bridge";
-import type { Entry, Preview, Session } from "../../types";
+import type { Entry, Preview, Session, SheetPreview } from "../../types";
 import {
   Button,
   EmptyState,
@@ -43,6 +43,7 @@ import {
 } from "../ui";
 import { basename, cx, dirname, fileKind, isMac } from "../../lib/format";
 import CodeEditor from "./CodeEditor";
+import { SpreadsheetPreview } from "./SpreadsheetPreview";
 import {
   CopyButton,
   PanelLoading,
@@ -66,6 +67,7 @@ interface EditorTab {
   savedText: string;
   revision: string;
   rows: string[][];
+  sheets?: SheetPreview[];
   binary: boolean;
   partial: boolean;
   tableable: boolean;
@@ -251,6 +253,7 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
   const [saving, setSaving] = useState<string | null>(null);
   const [busyNode, setBusyNode] = useState<string | null>(null);
   const [editorSelection, setEditorSelection] = useState<{ text: string; fromLine: number; toLine: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; selection: { text: string; fromLine: number; toLine: number } } | null>(null);
 
   const tabsRef = useRef<EditorTab[]>([]);
   const activePathRef = useRef<string | null>(null);
@@ -415,6 +418,7 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
             savedText: text,
             revision: pv.revision || "",
             rows,
+            sheets: Array.isArray(pv.sheets) ? pv.sheets : undefined,
             binary: !!pv.binary,
             partial: !!pv.partial,
             tableable,
@@ -674,17 +678,34 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
 
   useEffect(() => {
     setEditorSelection(null);
+    setCtxMenu(null);
   }, [activePath]);
 
-  const quoteSelection = () => {
-    if (!activeTab || !editorSelection?.text.trim() || !onInjectText) return;
-    const snippet = editorSelection.text.length > 4000 ? editorSelection.text.slice(0, 4000) + "…" : editorSelection.text;
-    const loc =
-      editorSelection.fromLine === editorSelection.toLine
-        ? `第 ${editorSelection.fromLine} 行`
-        : `第 ${editorSelection.fromLine}-${editorSelection.toLine} 行`;
-    onInjectText(`引用 \`${activeTab.path}\` ${loc}：\n\`\`\`\n${snippet}\n\`\`\``);
-    toast("选中内容已添加到对话输入框", "success", 1800);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [ctxMenu]);
+
+  const formatCodeReference = (path: string, sel: { text: string; fromLine: number; toLine: number }) => {
+    const snippet = sel.text.length > 4000 ? sel.text.slice(0, 4000) + "…" : sel.text;
+    const loc = sel.fromLine === sel.toLine ? `L${sel.fromLine}` : `L${sel.fromLine}-L${sel.toLine}`;
+    const lang = fileKind(path);
+    const fenceLang = lang && lang !== "text" ? lang : "";
+    return `@${path}#${loc}\n\`\`\`${fenceLang}\n${snippet}\n\`\`\``;
+  };
+
+  const quoteSelection = (sel?: { text: string; fromLine: number; toLine: number } | null) => {
+    const target = sel ?? editorSelection;
+    if (!activeTab || !target?.text.trim() || !onInjectText) return;
+    onInjectText(formatCodeReference(activeTab.path, target));
+    setCtxMenu(null);
+    toast("选中代码已添加到对话输入框", "success", 1800);
   };
 
   const activeTab = activePath ? tabs.find((t) => t.path === activePath) || null : null;
@@ -1044,6 +1065,33 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
               }
             />
           </div>
+        ) : activeTab.sheets && activeTab.sheets.length > 0 ? (
+          <div className="files-editor-body">
+            <div className="files-toolbar">
+              <div className="files-crumb truncate" title={activeTab.path}>
+                {dirname(activeTab.path) && (
+                  <span className="files-crumb-dir">{dirname(activeTab.path)}/</span>
+                )}
+                <span className="files-crumb-base">{basename(activeTab.path)}</span>
+              </div>
+              <span className="badge badge-plain">只读表格</span>
+              <span className="spacer" />
+              <div className="files-toolbar-actions">
+                <IconButton
+                  size="sm"
+                  label="在文件管理器中显示"
+                  onClick={() => void reveal(activeTab.path)}
+                >
+                  <FolderOpen size={14} />
+                </IconButton>
+                <CopyButton text={activeTab.path} label="复制路径" toastLabel="路径" />
+                <IconButton size="sm" label="关闭标签页" onClick={() => void closeTab(activeTab.path)}>
+                  <X size={14} />
+                </IconButton>
+              </div>
+            </div>
+            <SpreadsheetPreview sheets={activeTab.sheets} />
+          </div>
         ) : activeTab.binary ? (
           <div className="files-editor-body files-empty">
             <EmptyState
@@ -1087,11 +1135,11 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
                     size="sm"
                     variant="soft"
                     className="files-quote-btn"
-                    title={`引用选中内容（${editorSelection.fromLine === editorSelection.toLine ? `第 ${editorSelection.fromLine} 行` : `第 ${editorSelection.fromLine}-${editorSelection.toLine} 行`}）`}
-                    onClick={quoteSelection}
+                    title={`一键带入对话 (${modLabel}L) · @${activeTab.path}#${editorSelection.fromLine === editorSelection.toLine ? `L${editorSelection.fromLine}` : `L${editorSelection.fromLine}-L${editorSelection.toLine}`}`}
+                    onClick={() => quoteSelection(editorSelection)}
                   >
                     <MessageSquare size={13} />
-                    引用到对话
+                    发送到对话 {modLabel}L
                   </Button>
                 )}
                 <Button
@@ -1200,7 +1248,40 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
                   }
                   onSave={() => void saveTab(activeTab.path)}
                   onSelectionChange={setEditorSelection}
+                  onSendSelection={(sel) => quoteSelection(sel)}
+                  onContextMenu={(pos, sel) => {
+                    if (onInjectText) setCtxMenu({ x: pos.x, y: pos.y, selection: sel });
+                  }}
                 />
+                {ctxMenu && (
+                  <div
+                    className="menu ctx-float-menu"
+                    style={{ left: ctxMenu.x, top: ctxMenu.y }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <button type="button" className="menu-item" onClick={() => quoteSelection(ctxMenu.selection)}>
+                      <MessageSquare size={13} />
+                      <span>发送到对话（{modLabel}L）</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="menu-item"
+                      onClick={async () => {
+                        const ref = `@${activeTab.path}#${ctxMenu.selection.fromLine === ctxMenu.selection.toLine ? `L${ctxMenu.selection.fromLine}` : `L${ctxMenu.selection.fromLine}-L${ctxMenu.selection.toLine}`}`;
+                        try {
+                          await navigator.clipboard?.writeText(ref);
+                          toast("代码引用已复制", "success", 1600);
+                        } catch {
+                          toastError("复制失败");
+                        }
+                        setCtxMenu(null);
+                      }}
+                    >
+                      <Code2 size={13} />
+                      <span>复制行号引用</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>

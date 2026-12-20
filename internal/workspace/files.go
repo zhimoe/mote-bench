@@ -26,11 +26,12 @@ type Entry struct {
 }
 
 type Preview struct {
-	Text     string     `json:"text"`
-	Rows     [][]string `json:"rows"`
-	Binary   bool       `json:"binary"`
-	Partial  bool       `json:"partial"`
-	Revision string     `json:"revision"`
+	Text     string         `json:"text"`
+	Rows     [][]string     `json:"rows"`
+	Sheets   []SheetPreview `json:"sheets,omitempty"`
+	Binary   bool           `json:"binary"`
+	Partial  bool           `json:"partial"`
+	Revision string         `json:"revision"`
 }
 
 func (s *Store) root(directory string) (*os.Root, error) {
@@ -99,6 +100,21 @@ func previewFile(root *os.Root, path string) (Preview, error) {
 		return Preview{}, err
 	}
 	defer f.Close()
+	ext := strings.ToLower(filepath.Ext(path))
+	if IsSpreadsheetName(path) {
+		data, err := io.ReadAll(io.LimitReader(f, maxSpreadsheetFileBytes+1))
+		if err != nil {
+			return Preview{}, err
+		}
+		if len(data) > maxSpreadsheetFileBytes {
+			return Preview{Binary: true, Partial: true}, nil
+		}
+		sheets, err := ParseSpreadsheet(path, data)
+		if err != nil {
+			return Preview{Binary: true}, nil
+		}
+		return Preview{Binary: true, Sheets: sheets}, nil
+	}
 	data, err := io.ReadAll(io.LimitReader(f, previewLimit+1))
 	if err != nil {
 		return Preview{}, err
@@ -114,7 +130,6 @@ func previewFile(root *os.Root, path string) (Preview, error) {
 		return Preview{Binary: true}, nil
 	}
 	out := Preview{Text: string(data), Partial: partial}
-	ext := strings.ToLower(filepath.Ext(path))
 	if ext == ".csv" || ext == ".tsv" {
 		reader := csv.NewReader(bytes.NewReader(data))
 		reader.FieldsPerRecord = -1

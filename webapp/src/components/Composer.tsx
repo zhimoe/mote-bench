@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   ArrowUp,
   AtSign,
+  BookOpen,
   Brain,
   Check,
   ChevronDown,
@@ -33,6 +34,7 @@ import type {
   PickedAttachment,
   PromptRequest,
   ProvidersState,
+  SkillRecord,
   Usage,
 } from "../types";
 import { toastError } from "./ui";
@@ -49,6 +51,7 @@ export interface ComposerProps {
   effort: string;
   mode: string;
   commands?: CustomCommandView[];
+  skills?: SkillRecord[];
   hero?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
@@ -125,6 +128,21 @@ interface ProviderModels {
   models: ModelInfo[];
 }
 
+function skillSourceLabel(scope: string): string {
+  switch (scope) {
+    case "user":
+      return "我的技能";
+    case "workspace":
+      return "工作区";
+    case "shared":
+      return "共享";
+    case "configured":
+      return "内置";
+    default:
+      return scope || "技能";
+  }
+}
+
 function stripFrontmatter(content: string): string {
   const text = content.replace(/^﻿/, "").replace(/\r\n/g, "\n");
   if (!text.startsWith("---\n")) return text.trim();
@@ -155,6 +173,7 @@ export function Composer(props: ComposerProps) {
     effort,
     mode,
     commands,
+    skills,
     hero,
     autoFocus,
     placeholder,
@@ -187,6 +206,7 @@ export function Composer(props: ComposerProps) {
   });
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [files, setFiles] = useState<PickedAttachment[]>([]);
+  const [boundSkill, setBoundSkill] = useState<SkillRecord | null>(null);
   const [queueMode, setQueueMode] = useState<"queue" | "steer">("queue");
   const [sending, setSending] = useState(false);
   const [openMenu, setOpenMenu] = useState<"model" | "mode" | "effort" | "env" | "branch" | null>(null);
@@ -402,27 +422,50 @@ export function Composer(props: ComposerProps) {
 
   const slashMatches = useMemo(() => {
     const query = mention?.kind === "slash" ? mention.query.toLowerCase() : "";
-    const available = sessionId ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => !["compact", "export", "fork"].includes(c.id));
-    const builtins = available.filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query)).map((c) => ({
-      id: c.id,
-      label: c.label,
-      desc: c.desc,
-      icon: c.icon,
-      builtin: true,
-    }));
+    const enabledSkills = (skills || [])
+      .filter((s) => s.enabled !== false)
+      .filter(
+        (s) =>
+          !query ||
+          s.name.toLowerCase().includes(query) ||
+          s.dir.toLowerCase().includes(query) ||
+          (s.description || "").toLowerCase().includes(query),
+      )
+      .slice(0, 8)
+      .map((s) => ({
+        id: `skill:${s.scope}:${s.dir || s.name}`,
+        label: s.name || s.dir,
+        desc: s.description || "Agent Skill",
+        sourceTag: skillSourceLabel(s.scope),
+        icon: <BookOpen size={14} />,
+        kind: "skill" as const,
+        skill: s,
+      }));
     const customs = (commands || [])
       .filter((c) => !query || c.name.toLowerCase().includes(query) || c.description.toLowerCase().includes(query))
       .slice(0, 6)
       .map((c) => ({
-        id: c.name,
+        id: `cmd:${c.name}`,
         label: `/${c.name}`,
         desc: c.description || "自定义命令",
+        sourceTag: "命令",
         icon: <Slash size={14} />,
-        builtin: false,
+        kind: "command" as const,
         command: c,
       }));
-    return [...customs, ...builtins].slice(0, 9);
-  }, [mention, commands]);
+    const available = sessionId ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => !["compact", "export", "fork"].includes(c.id));
+    const builtins = available
+      .filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query))
+      .map((c) => ({
+        id: c.id,
+        label: c.label,
+        desc: c.desc,
+        sourceTag: undefined as string | undefined,
+        icon: c.icon,
+        kind: "builtin" as const,
+      }));
+    return [...enabledSkills, ...customs, ...builtins].slice(0, 16);
+  }, [mention, commands, skills, sessionId]);
 
   const loadFiles = useCallback(async () => {
     if (filesCache.current && filesCache.current.dir === dir && Date.now() - filesCache.current.at < 60_000) {
@@ -478,7 +521,7 @@ export function Composer(props: ComposerProps) {
     const before = value.slice(0, caret);
     const slash = before.match(/^\/([a-zA-Z0-9_-]*)$/);
     if (slash) {
-      setMention((m) => ({ kind: "slash", query: slash[1], start: 0, index: m?.kind === "slash" && m.query === slash[1] ? Math.min(m.index, 8) : 0 }));
+      setMention((m) => ({ kind: "slash", query: slash[1], start: 0, index: m?.kind === "slash" && m.query === slash[1] ? Math.min(m.index, 15) : 0 }));
       return;
     }
     const file = before.match(/(?:^|\s)@([\w./-]*)$/);
@@ -511,17 +554,24 @@ export function Composer(props: ComposerProps) {
     const item = slashMatches[index];
     if (!item) return;
     setMention(null);
-    if (item.builtin) {
+    if (item.kind === "skill") {
+      setBoundSkill(item.skill);
+      setText("");
+      requestAnimationFrame(() => {
+        el?.focus();
+      });
+    } else if (item.kind === "builtin") {
       if (["auto", "plan", "yolo"].includes(item.id)) {
         onSelectMode(item.id);
         setText("");
       } else if (item.id === "clear") {
         setText("");
+        setBoundSkill(null);
       } else {
         setText("");
         onSlashAction?.(item.id);
       }
-    } else if ("command" in item && item.command) {
+    } else if (item.kind === "command") {
       const body = stripFrontmatter(item.command.content);
       setText(body + (body.endsWith(" ") ? "" : " "));
       requestAnimationFrame(() => {
@@ -566,8 +616,20 @@ export function Composer(props: ComposerProps) {
   const submit = async () => {
     if (sending || !restored) return;
     const trimmed = text.trim();
-    if (!trimmed && images.length === 0 && files.length === 0) return;
-    const body = trimmed || (files.length ? "请查看附件。" : images.length ? "请检查附件中的图片。" : "");
+    if (!trimmed && !boundSkill && images.length === 0 && files.length === 0) return;
+    const taskBody =
+      trimmed ||
+      (boundSkill
+        ? "请按该技能流程协助我完成当前工作区的相关任务，如缺少目标信息请先询问。"
+        : files.length
+          ? "请查看附件。"
+          : images.length
+            ? "请检查附件中的图片。"
+            : "");
+    const skillName = boundSkill?.name || boundSkill?.dir || "";
+    const body = boundSkill
+      ? `请先调用 load_skill("${skillName}") 并严格遵循该技能指令完成以下任务：\n\n${taskBody}`
+      : taskBody;
     const payload: PromptRequest = {
       text: body,
       images: images.length ? images : undefined,
@@ -579,6 +641,7 @@ export function Composer(props: ComposerProps) {
       const result = await onSend(payload);
       if (result === false) return;
       setText("");
+      setBoundSkill(null);
       setImages((current) => current.filter((image) => !images.includes(image)));
       setFiles((current) => current.filter((file) => !files.includes(file)));
       // Creating a session unmounts the draft composer before onSend resolves.
@@ -686,6 +749,24 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
 
+      {boundSkill && (
+        <div className="composer-skills" aria-label="已绑定技能">
+          <span className="composer-skill-chip" title={boundSkill.description || boundSkill.path}>
+            <BookOpen size={12} />
+            <span className="composer-skill-name">/{boundSkill.name || boundSkill.dir}</span>
+            <span className="composer-skill-source">{skillSourceLabel(boundSkill.scope)}</span>
+            <button
+              type="button"
+              aria-label="取消绑定技能"
+              className="composer-file-remove"
+              onClick={() => setBoundSkill(null)}
+            >
+              <X size={11} />
+            </button>
+          </span>
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         readOnly={sending}
@@ -715,7 +796,7 @@ export function Composer(props: ComposerProps) {
         <div className="composer-popover composer-mention">
           <div className="composer-mention-head">
             {mention.kind === "slash" ? <Slash size={12} /> : <AtSign size={12} />}
-            <span>{mention.kind === "slash" ? "命令" : "文件"}</span>
+            <span>{mention.kind === "slash" ? "技能与命令" : "文件"}</span>
             {mention.kind === "file" && fileLoading && <span className="spinner" style={{ width: 11, height: 11 }} />}
           </div>
           <div className="composer-mention-list">
@@ -733,6 +814,16 @@ export function Composer(props: ComposerProps) {
                   >
                     <span className="composer-mention-icon">{item.icon}</span>
                     <span className="composer-mention-title">{item.label}</span>
+                    {item.sourceTag && (
+                      <span
+                        className={cx(
+                          "composer-mention-tag",
+                          item.kind === "skill" ? "is-skill" : "is-cmd",
+                        )}
+                      >
+                        {item.sourceTag}
+                      </span>
+                    )}
                     <span className="composer-mention-desc">{item.desc}</span>
                   </button>
                 ))

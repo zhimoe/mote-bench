@@ -233,7 +233,23 @@ type SkillRecord struct {
 	Scope       string `json:"scope"`  // user | workspace | shared | configured
 	Editable    bool   `json:"editable"`
 	Loaded      bool   `json:"loaded"`
+	Enabled     bool   `json:"enabled"`
 	Content     string `json:"content"`
+}
+
+type ExternalSkillItem struct {
+	Dir          string `json:"dir"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Path         string `json:"path"`
+	Exists       bool   `json:"exists"`
+	ConflictName string `json:"conflictName,omitempty"`
+}
+
+type ImportSkillsResult struct {
+	Imported []string `json:"imported"`
+	Skipped  []string `json:"skipped"`
+	Errors   []string `json:"errors"`
 }
 
 type SkillsLibrary struct {
@@ -284,11 +300,12 @@ func scanSkillsDir(root, scope string, editable bool) []SkillRecord {
 	}
 	out := make([]SkillRecord, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		dirName := entry.Name()
+		full := filepath.Join(root, dirName)
+		if info, err := os.Stat(full); err != nil || !info.IsDir() {
 			continue
 		}
-		dirName := entry.Name()
-		path := filepath.Join(root, dirName, "SKILL.md")
+		path := filepath.Join(full, "SKILL.md")
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -297,7 +314,7 @@ func scanSkillsDir(root, scope string, editable bool) []SkillRecord {
 		name, desc := skillNameFromContent(content, dirName)
 		out = append(out, SkillRecord{
 			Name: name, Description: desc, Dir: dirName, Path: path, Source: scope, Scope: scope,
-			Editable: editable && validSkillDirName(dirName), Content: content,
+			Editable: editable && validSkillDirName(dirName), Enabled: true, Content: content,
 		})
 	}
 	return out
@@ -360,6 +377,37 @@ func (d *Desktop) SkillsLibrary(ctx context.Context, dir string) (SkillsLibrary,
 			add(rec)
 		}
 	}
+	// Also scan materialized built-in skills and configured skills_dirs so
+	// disabled skills remain visible in Settings and can be re-enabled.
+	builtinRoot := filepath.Join(moteconfig.DataDir(), "builtin-skills")
+	if entries, err := os.ReadDir(builtinRoot); err == nil {
+		slices.SortFunc(entries, func(a, b os.DirEntry) int {
+			return strings.Compare(b.Name(), a.Name())
+		})
+		for _, e := range entries {
+			if e.IsDir() {
+				for _, rec := range scanSkillsDir(filepath.Join(builtinRoot, e.Name()), "configured", false) {
+					add(rec)
+				}
+				break
+			}
+		}
+	}
+	if cfgDirs, err := d.config.ConfiguredSkillsDirs(); err == nil {
+		for _, rawDir := range cfgDirs {
+			for _, rec := range scanSkillsDir(expandHomePath(rawDir), "configured", false) {
+				add(rec)
+			}
+		}
+	}
+	disabledSet := map[string]bool{}
+	if disabled, err := d.config.DisabledSkills(); err == nil {
+		for _, name := range disabled {
+			if n := strings.ToLower(strings.TrimSpace(name)); n != "" {
+				disabledSet[n] = true
+			}
+		}
+	}
 	if dir != "" {
 		srv, err := d.serverFor(ctx, dir)
 		if err != nil {
@@ -390,7 +438,7 @@ func (d *Desktop) SkillsLibrary(ctx context.Context, dir string) (SkillsLibrary,
 				}
 				rec := SkillRecord{
 					Name: rs.Name, Description: rs.Description, Dir: filepath.Base(filepath.Dir(clean)),
-					Path: clean, Source: scope, Scope: scope, Editable: editable, Loaded: true, Content: content,
+					Path: clean, Source: scope, Scope: scope, Editable: editable, Loaded: true, Enabled: true, Content: content,
 				}
 				if idx, ok := byPath[clean]; ok {
 					out.Skills[idx].Loaded = true
@@ -403,6 +451,15 @@ func (d *Desktop) SkillsLibrary(ctx context.Context, dir string) (SkillsLibrary,
 					add(rec)
 				}
 			}
+		}
+	}
+	for i := range out.Skills {
+		nameLower := strings.ToLower(strings.TrimSpace(out.Skills[i].Name))
+		dirLower := strings.ToLower(strings.TrimSpace(out.Skills[i].Dir))
+		enabled := !disabledSet[nameLower] && !disabledSet[dirLower]
+		out.Skills[i].Enabled = enabled
+		if !enabled {
+			out.Skills[i].Loaded = false
 		}
 	}
 	slices.SortFunc(out.Skills, func(a, b SkillRecord) int {
@@ -457,8 +514,202 @@ func (d *Desktop) SaveSkill(ctx context.Context, dir, scope, name, description, 
 	d.reloadActiveServers(ctx)
 	return SkillRecord{
 		Name: name, Description: strings.TrimSpace(description), Dir: dirName, Path: path,
-		Source: scope, Scope: scope, Editable: true, Loaded: true, Content: front,
+		Source: scope, Scope: scope, Editable: true, Loaded: true, Enabled: true, Content: front,
 	}, nil
+}
+
+// SetSkillEnabled persists a skill's enabled/disabled flag in config.json and
+// restarts active Mote servers so disabled skills stop consuming prompt budget.
+func (d *Desktop) SetSkillEnabled(ctx context.Context, dir, name string, enabled bool) (SkillsLibrary, error) {
+	if _, err := d.config.SetSkillEnabled(name, enabled); err != nil {
+		return SkillsLibrary{}, err
+	}
+	d.record(dir, "", "skill.toggle", fmt.Sprintf("%s=%v", name, enabled), nil)
+	if d.mote != nil {
+		d.mote.CloseAll()
+	}
+	return d.SkillsLibrary(ctx, dir)
+}
+
+func claudeSkillsDir() string {
+	if v := strings.TrimSpace(os.Getenv("MOTE_CLAUDE_SKILLS_DIR")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "skills")
+}
+
+// ScanClaudeSkills inspects ~/.claude/skills (following directory symlinks) and
+// reports conflicts with skills already installed in ~/.config/mote/skills.
+func (d *Desktop) ScanClaudeSkills() ([]ExternalSkillItem, error) {
+	srcRoot := claudeSkillsDir()
+	if srcRoot == "" {
+		return []ExternalSkillItem{}, nil
+	}
+	entries, err := os.ReadDir(srcRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []ExternalSkillItem{}, nil
+		}
+		return nil, err
+	}
+	destRoot := filepath.Join(moteconfig.ConfigDir(), "skills")
+	existing := scanSkillsDir(destRoot, "user", true)
+	existingByDir := map[string]string{}
+	existingByName := map[string]string{}
+	for _, rec := range existing {
+		existingByDir[strings.ToLower(rec.Dir)] = rec.Name
+		existingByName[strings.ToLower(rec.Name)] = rec.Name
+	}
+
+	out := make([]ExternalSkillItem, 0, len(entries))
+	for _, entry := range entries {
+		dirName := entry.Name()
+		full := filepath.Join(srcRoot, dirName)
+		info, err := os.Stat(full)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		skillPath := filepath.Join(full, "SKILL.md")
+		data, err := os.ReadFile(skillPath)
+		if err != nil {
+			continue
+		}
+		name, desc := skillNameFromContent(string(data), dirName)
+		conflict := existingByDir[strings.ToLower(dirName)]
+		if conflict == "" {
+			conflict = existingByName[strings.ToLower(name)]
+		}
+		out = append(out, ExternalSkillItem{
+			Dir:          dirName,
+			Name:         name,
+			Description:  strings.TrimSpace(desc),
+			Path:         skillPath,
+			Exists:       conflict != "",
+			ConflictName: conflict,
+		})
+	}
+	slices.SortFunc(out, func(a, b ExternalSkillItem) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out, nil
+}
+
+// ImportClaudeSkills copies selected skills from ~/.claude/skills into
+// ~/.config/mote/skills, honoring the overwrite flag on name/folder collisions.
+func (d *Desktop) ImportClaudeSkills(ctx context.Context, dir string, folders []string, overwrite bool) (ImportSkillsResult, error) {
+	res := ImportSkillsResult{Imported: []string{}, Skipped: []string{}, Errors: []string{}}
+	srcRoot := claudeSkillsDir()
+	if srcRoot == "" {
+		return res, errors.New("未找到用户主目录")
+	}
+	destRoot := filepath.Join(moteconfig.ConfigDir(), "skills")
+	if err := os.MkdirAll(destRoot, 0o700); err != nil {
+		return res, err
+	}
+	for _, folder := range folders {
+		folder = strings.TrimSpace(folder)
+		if !validSkillDirName(folder) {
+			res.Errors = append(res.Errors, folder+": 非法的技能目录名")
+			continue
+		}
+		src := filepath.Join(srcRoot, folder)
+		relSrc, err := filepath.Rel(srcRoot, src)
+		if err != nil || !filepath.IsLocal(relSrc) {
+			res.Errors = append(res.Errors, folder+": 非法的源路径")
+			continue
+		}
+		realSrc, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			res.Errors = append(res.Errors, folder+": 无法解析技能目录")
+			continue
+		}
+		if info, err := os.Stat(realSrc); err != nil || !info.IsDir() {
+			res.Errors = append(res.Errors, folder+": 不是有效目录")
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(realSrc, "SKILL.md")); err != nil {
+			res.Errors = append(res.Errors, folder+": 缺少 SKILL.md")
+			continue
+		}
+		dest := filepath.Join(destRoot, folder)
+		if _, err := os.Stat(dest); err == nil {
+			if !overwrite {
+				res.Skipped = append(res.Skipped, folder)
+				continue
+			}
+			if err := os.RemoveAll(dest); err != nil {
+				res.Errors = append(res.Errors, folder+": 无法覆盖旧目录："+err.Error())
+				continue
+			}
+		}
+		if err := copySkillDirBounded(realSrc, dest); err != nil {
+			_ = os.RemoveAll(dest)
+			res.Errors = append(res.Errors, folder+": "+err.Error())
+			continue
+		}
+		res.Imported = append(res.Imported, folder)
+	}
+	if len(res.Imported) > 0 {
+		d.record(dir, "", "skill.import", strings.Join(res.Imported, ","), nil)
+		d.reloadActiveServers(ctx)
+	}
+	return res, nil
+}
+
+func copySkillDirBounded(src, dest string) error {
+	const (
+		maxFiles = 200
+		maxBytes = 16 << 20
+	)
+	var files int
+	var totalBytes int64
+	return filepath.WalkDir(src, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dest, rel), 0o700)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		files++
+		if files > maxFiles {
+			return fmt.Errorf("技能目录文件数量超过上限（%d）", maxFiles)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		totalBytes += info.Size()
+		if totalBytes > maxBytes {
+			return errors.New("技能目录总大小超过 16 MiB 上限")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		mode := os.FileMode(0o600)
+		if info.Mode().Perm()&0o111 != 0 {
+			mode = 0o700
+		}
+		return os.WriteFile(target, data, mode)
+	})
 }
 
 // DeleteSkill removes a skill folder from the user or workspace scope.
@@ -1066,7 +1317,7 @@ func (d *Desktop) InstallBundledSkills(resources string) error {
 	if resources == "" || d.dataDir == "" {
 		return nil
 	}
-	marker := filepath.Join(d.dataDir, ".bundled-skills-v1")
+	marker := filepath.Join(d.dataDir, ".bundled-skills-v2")
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}

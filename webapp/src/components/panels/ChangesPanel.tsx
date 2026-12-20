@@ -426,6 +426,26 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
     toast("审查意见已添加到对话输入框", "success", 2200);
   };
 
+  const sendFileDiffToChat = (file: string, patch: string) => {
+    if (!onInjectText) return;
+    const raw = (patch || "").trim();
+    const snippet = raw.length > 6000 ? raw.slice(0, 6000) + "\n…（已截断）" : raw;
+    onInjectText(
+      snippet
+        ? `请审查并按需修改以下文件改动 @${file}：\n\`\`\`diff\n${snippet}\n\`\`\``
+        : `请审查并查看文件 @${file}`,
+    );
+    toast("文件 Diff 已发送到对话输入框", "success", 1800);
+  };
+
+  const sendHunkToChat = (file: string, hunk: { header: string; patch: string }) => {
+    if (!onInjectText) return;
+    const raw = (hunk.patch || "").trim();
+    const snippet = raw.length > 5000 ? raw.slice(0, 5000) + "\n…（已截断）" : raw;
+    onInjectText(`请审查或修改 @${file} 中的更改块（${hunk.header || "hunk"}）：\n\`\`\`diff\n${snippet}\n\`\`\``);
+    toast("更改块已发送到对话输入框", "success", 1800);
+  };
+
   const prCheckSummary = (st: PRStatus) => {
     let ok = 0;
     let fail = 0;
@@ -999,6 +1019,17 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
                         {selected.file}
                       </span>
                       <DiffStat additions={selected.additions} deletions={selected.deletions} />
+                      {onInjectText && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="将该文件改动发送到对话（审查/修改）"
+                          onClick={() => sendFileDiffToChat(selected.file, selected.patch || "")}
+                        >
+                          <MessageSquare size={12} />
+                          发送到对话
+                        </Button>
+                      )}
                     </div>
 
                     {selectedUntracked && range === "uncommitted" && (
@@ -1044,6 +1075,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
                       searchQuery={searchQuery}
                       comments={reviewComments.filter((c) => c.file === selected.file)}
                       onAddComment={addReviewComment}
+                      onSendHunk={onInjectText ? (hunk) => sendHunkToChat(selected.file, hunk) : undefined}
                     />
 
                     {hunksLoading && (
@@ -1070,6 +1102,19 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
                                   {hunkTitle(h.patch)}
                                 </span>
                                 <div className="chg-hunk-actions">
+                                  {onInjectText && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      title="将此更改块发送到对话（审查/修改）"
+                                      onClick={() =>
+                                        sendHunkToChat(selected.file, { header: hunkTitle(h.patch), patch: h.patch })
+                                      }
+                                    >
+                                      <MessageSquare size={12} />
+                                      对话
+                                    </Button>
+                                  )}
                                   <Button
                                     size="sm"
                                     variant="soft"
@@ -1250,6 +1295,26 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
 
                 {selectedSession && selectedSessionMeta && (
                   <div className="chg-detail">
+                    <div className="chg-detail-head">
+                      <span className={cx("chg-st", `is-${selectedSessionMeta.key}`)} title={selectedSessionMeta.label}>
+                        {selectedSessionMeta.letter}
+                      </span>
+                      <span className="chg-detail-name mono truncate" title={selectedSession.path}>
+                        {selectedSession.path}
+                      </span>
+                      <DiffStat additions={selectedSession.additions} deletions={selectedSession.deletions} />
+                      {onInjectText && !selectedSession.binary && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="将该文件改动发送到对话（审查/修改）"
+                          onClick={() => sendFileDiffToChat(selectedSession.path, selectedSession.patch || "")}
+                        >
+                          <MessageSquare size={12} />
+                          发送到对话
+                        </Button>
+                      )}
+                    </div>
                     {selectedSession.binary ? (
                       <div className="chg-diff-empty">二进制文件 — 无法预览文本差异。</div>
                     ) : (
@@ -1262,6 +1327,7 @@ export function ChangesPanel({ dir, session, sessionState, busy, onChanged, onIn
                           file={selectedSession.path}
                           className="chg-diff-view"
                           showFileHeader={false}
+                          onSendHunk={onInjectText ? (hunk) => sendHunkToChat(selectedSession.path, hunk) : undefined}
                         />
                       </>
                     )}

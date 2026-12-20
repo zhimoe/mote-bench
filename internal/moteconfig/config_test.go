@@ -312,3 +312,48 @@ func TestDesktopProviderFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserProfileAndDisabledSkills(t *testing.T) {
+	s := newTestStore(t)
+	settings, err := s.ReadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settings.WebBrowserPersistProfile || settings.WebBrowserHeaded {
+		t.Fatalf("unexpected defaults: %+v", settings)
+	}
+	settings.WebBrowserHeaded = true
+	settings.WebBrowserPersistProfile = false
+	settings.WebBrowserProfileDir = "~/my-chrome"
+	if err := s.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ReadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.WebBrowserHeaded || got.WebBrowserPersistProfile || got.WebBrowserProfileDir != "~/my-chrome" {
+		t.Fatalf("browser settings round-trip failed: %+v", got)
+	}
+
+	if got := BrowserProfileDirForOS("windows", "", `C:\Users\bob\AppData\Local`, `C:\Users\bob`); got != `C:\Users\bob\AppData\Local\Mote\browser-profile` {
+		t.Fatalf("windows profile path = %q", got)
+	}
+	if got := BrowserProfileDirForOS("darwin", "/tmp/data", "", "/Users/bob"); got != filepath.Join("/tmp/data", "browser-profile") {
+		t.Fatalf("darwin profile path = %q", got)
+	}
+
+	// Skill enable/disable persists cleanly without removing unrelated config.
+	disabled, err := s.SetSkillEnabled("code-review", false)
+	if err != nil || len(disabled) != 1 || disabled[0] != "code-review" {
+		t.Fatalf("disable skill = %v, %v", disabled, err)
+	}
+	disabled, err = s.SetSkillEnabled("CODE-REVIEW", false)
+	if err != nil || len(disabled) != 1 {
+		t.Fatalf("duplicate disable should dedupe: %v, %v", disabled, err)
+	}
+	disabled, err = s.SetSkillEnabled("code-review", true)
+	if err != nil || len(disabled) != 0 {
+		t.Fatalf("re-enable skill = %v, %v", disabled, err)
+	}
+}

@@ -221,6 +221,8 @@ export function CodeEditor({
   onChange,
   onSave,
   onSelectionChange,
+  onSendSelection,
+  onContextMenu,
 }: {
   value: string;
   fileName: string;
@@ -229,6 +231,8 @@ export function CodeEditor({
   onChange?: (value: string) => void;
   onSave?: () => void;
   onSelectionChange?: (selection: { text: string; fromLine: number; toLine: number } | null) => void;
+  onSendSelection?: (selection: { text: string; fromLine: number; toLine: number }) => void;
+  onContextMenu?: (pos: { x: number; y: number }, selection: { text: string; fromLine: number; toLine: number }) => void;
 }): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -236,6 +240,8 @@ export function CodeEditor({
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const onSelectionRef = useRef(onSelectionChange);
+  const onSendSelectionRef = useRef(onSendSelection);
+  const onContextMenuRef = useRef(onContextMenu);
   const applyingExternalRef = useRef(false);
 
   const languageCompartment = useRef(new Compartment()).current;
@@ -246,6 +252,8 @@ export function CodeEditor({
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
   onSelectionRef.current = onSelectionChange;
+  onSendSelectionRef.current = onSendSelection;
+  onContextMenuRef.current = onContextMenu;
 
   const readOnlyExtensions = (ro: boolean): Extension => [
     EditorState.readOnly.of(ro),
@@ -269,8 +277,47 @@ export function CodeEditor({
                 return true;
               },
             },
+            {
+              key: "Mod-l",
+              preventDefault: true,
+              run: (view) => {
+                if (!onSendSelectionRef.current) return false;
+                const sel = view.state.selection.main;
+                if (sel.empty) {
+                  const line = view.state.doc.lineAt(sel.head);
+                  if (!line.text.trim()) return false;
+                  onSendSelectionRef.current({ text: line.text, fromLine: line.number, toLine: line.number });
+                  return true;
+                }
+                const text = view.state.sliceDoc(sel.from, sel.to);
+                const fromLine = view.state.doc.lineAt(sel.from).number;
+                const toLine = view.state.doc.lineAt(sel.to).number;
+                onSendSelectionRef.current({ text, fromLine, toLine });
+                return true;
+              },
+            },
           ]),
         ),
+        EditorView.domEventHandlers({
+          contextmenu: (event, view) => {
+            if (!onContextMenuRef.current) return false;
+            const sel = view.state.selection.main;
+            const payload = sel.empty
+              ? (() => {
+                  const line = view.state.doc.lineAt(sel.head);
+                  return line.text.trim() ? { text: line.text, fromLine: line.number, toLine: line.number } : null;
+                })()
+              : {
+                  text: view.state.sliceDoc(sel.from, sel.to),
+                  fromLine: view.state.doc.lineAt(sel.from).number,
+                  toLine: view.state.doc.lineAt(sel.to).number,
+                };
+            if (!payload) return false;
+            event.preventDefault();
+            onContextMenuRef.current({ x: event.clientX, y: event.clientY }, payload);
+            return true;
+          },
+        }),
         basicSetup,
         EditorView.lineWrapping,
         languageCompartment.of(languageFor(fileName)),

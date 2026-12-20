@@ -42,6 +42,7 @@ import { useNow } from "../lib/hooks";
 import { toolActivitySummary, toolArgSummary, toolDisplayName, toolFocusPhrase } from "../lib/toolMeta";
 import type {
   CustomCommandView,
+  SkillRecord,
   History as HistoryT,
   Message,
   ModelsReport,
@@ -74,6 +75,7 @@ export interface ChatViewProps {
   effort: string;
   mode: string;
   commands: CustomCommandView[];
+  skills?: SkillRecord[];
   workspaceName: string;
   workspaceStatus: WorkspaceStatus | null;
   runtimeAvailable: boolean | null;
@@ -463,6 +465,7 @@ export function ChatView(props: ChatViewProps) {
     effort,
     mode,
     commands,
+    skills,
     workspaceName,
     workspaceStatus,
     runtimeAvailable,
@@ -647,6 +650,7 @@ export function ChatView(props: ChatViewProps) {
       effort={effort}
       mode={mode}
       commands={commands}
+      skills={skills}
       autoFocus={draft}
       prefill={prefill}
       prefillNonce={prefillNonce}

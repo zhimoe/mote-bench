@@ -144,6 +144,9 @@ export interface DesktopApi {
   SkillsLibrary(dir: string): Promise<T.SkillsLibrary>;
   SaveSkill(dir: string, scope: string, name: string, description: string, body: string): Promise<T.SkillRecord>;
   DeleteSkill(dir: string, scope: string, folderName: string): Promise<void>;
+  SetSkillEnabled(dir: string, name: string, enabled: boolean): Promise<T.SkillsLibrary>;
+  ScanClaudeSkills(): Promise<T.ExternalSkillItem[]>;
+  ImportClaudeSkills(dir: string, folders: string[], overwrite: boolean): Promise<T.ImportSkillsResult>;
   RulesState(dir: string): Promise<T.RulesState>;
   SaveGlobalRules(text: string): Promise<void>;
   SaveWorkspaceRule(dir: string, name: string, text: string): Promise<void>;
@@ -201,6 +204,8 @@ export interface DesktopApi {
   RestoreCheckpoint(dir: string, session: string, id: string, revision: string): Promise<void>;
   SaveCheckpoint(dir: string, session: string, label: string): Promise<void>;
   BrowserStatus(): Promise<T.BrowserStatus>;
+  LaunchBrowserForLogin(url: string): Promise<void>;
+  ClearBrowserProfile(): Promise<void>;
   SetNativeTheme(theme: string): Promise<void>;
   Language(): Promise<string>;
   SetLanguage(language: string): Promise<void>;

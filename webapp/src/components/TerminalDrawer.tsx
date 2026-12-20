@@ -5,11 +5,11 @@ import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { Maximize2, Minimize2, Plus, SquareTerminal, X } from "lucide-react";
+import { AlertTriangle, Copy, Maximize2, Minimize2, MessageSquare, Plus, SquareTerminal, X } from "lucide-react";
 import { call, on } from "../bridge";
 import type { TerminalDataEvent, TerminalExitEvent, TerminalSessionInfo } from "../types";
 import { basename, cx } from "../lib/format";
-import { Button, Spinner, toastError } from "./ui";
+import { Button, Spinner, toast, toastError } from "./ui";
 
 export interface TerminalDrawerProps {
   open: boolean;
@@ -21,6 +21,39 @@ export interface TerminalDrawerProps {
   /** Persisted/controlled height in px (e.g. 280). */
   height: number;
   onHeightChange: (height: number) => void;
+  onInjectText?: (text: string) => void;
+}
+
+const MAX_OUTPUT_BUF = 32 * 1024;
+const ERROR_LINE_RE =
+  /(?:\b(?:FAIL|FAILED|FATAL|PANIC|Traceback|SyntaxError|TypeError|ReferenceError|ValueError|ImportError|ModuleNotFoundError|AssertionError|ERR!|Segmentation fault|Permission denied|command not found|No such file or directory|cannot find|undefined reference)\b|\bError:\s|\bexit status [1-9]|\bexited with code [1-9]|编译失败|构建失败|测试失败|执行失败)/i;
+
+function stripAnsi(input: string): string {
+  // Strip CSI/OSC/single-char escape sequences so injected snippets stay readable.
+  return input
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b[@-_]/g, "")
+    .replace(/\r/g, "");
+}
+
+function decodeBase64Text(data: string): string {
+  try {
+    const bin = atob(data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  } catch {
+    return data;
+  }
+}
+
+function extractRecentError(buf: string): string {
+  const lines = buf.split("\n");
+  // Trim trailing blank lines.
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+  const tail = lines.slice(-60).join("\n").trim();
+  return tail.length > 4000 ? tail.slice(-4000) : tail;
 }
 
 const MIN_HEIGHT = 140;
@@ -41,6 +74,7 @@ interface TermInstance {
   fit: FitAddon;
   paneEl: HTMLDivElement;
   dataDisp: { dispose(): void } | null;
+  selDisp: { dispose(): void } | null;
   lastCols: number;
   lastRows: number;
   exited: boolean;
@@ -183,11 +217,14 @@ function exitNotice(code?: number): string {
 
 /* ------------------------------------------------------------------ component */
 
-export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChange }: TerminalDrawerProps) {
+export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChange, onInjectText }: TerminalDrawerProps) {
   const [tabs, setTabs] = useState<TabMeta[]>([]);
   const [activeId, setActiveId] = useState("");
   const [opening, setOpening] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [selectionByTab, setSelectionByTab] = useState<Record<string, boolean>>({});
+  const [errorTabs, setErrorTabs] = useState<Record<string, boolean>>({});
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; text: string } | null>(null);
 
   const rootRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -195,6 +232,7 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
 
   const instRef = useRef(new Map<string, TermInstance>());
   const pendingDataRef = useRef(new Map<string, string[]>());
+  const outputBufRef = useRef(new Map<string, string>());
   const exitedIdsRef = useRef(new Set<string>());
   const exitCodesRef = useRef(new Map<string, number>());
 
@@ -268,6 +306,7 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
       fit,
       paneEl,
       dataDisp: null,
+      selDisp: null,
       lastCols: 0,
       lastRows: 0,
       exited,
@@ -286,6 +325,10 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
       } catch {
         /* ignore */
       }
+    });
+    inst.selDisp = term.onSelectionChange(() => {
+      const hasSel = Boolean(term.hasSelection() && term.getSelection().trim());
+      setSelectionByTab((prev) => (Boolean(prev[tab.id]) === hasSel ? prev : { ...prev, [tab.id]: hasSel }));
     });
     instRef.current.set(tab.id, inst);
 
@@ -346,8 +389,21 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
     const inst = instRef.current.get(id);
     instRef.current.delete(id);
     pendingDataRef.current.delete(id);
+    outputBufRef.current.delete(id);
     exitedIdsRef.current.delete(id);
     exitCodesRef.current.delete(id);
+    setSelectionByTab((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setErrorTabs((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     if (inst) {
       if (inst.dataDisp) {
         try {
@@ -356,6 +412,14 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
           /* ignore */
         }
         inst.dataDisp = null;
+      }
+      if (inst.selDisp) {
+        try {
+          inst.selDisp.dispose();
+        } catch {
+          /* ignore */
+        }
+        inst.selDisp = null;
       }
       try {
         inst.term.dispose();
@@ -384,8 +448,31 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
   /* ----- mount: host events (once) */
 
   useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [ctxMenu]);
+
+  useEffect(() => {
     const handleData = (ev: TerminalDataEvent) => {
       if (!ev || typeof ev.id !== "string") return;
+      const rawChunk = ev.data || "";
+      if (rawChunk) {
+        const clean = stripAnsi(decodeBase64Text(rawChunk));
+        if (clean) {
+          const prevBuf = outputBufRef.current.get(ev.id) || "";
+          const nextBuf = (prevBuf + clean).slice(-MAX_OUTPUT_BUF);
+          outputBufRef.current.set(ev.id, nextBuf);
+          if (ERROR_LINE_RE.test(clean) && !/0\s+errors?/i.test(clean)) {
+            setErrorTabs((prev) => (prev[ev.id] ? prev : { ...prev, [ev.id]: true }));
+          }
+        }
+      }
       const inst = instRef.current.get(ev.id);
       if (!inst) {
         // Early PTY output can beat the TerminalOpen response or the xterm pane
@@ -393,13 +480,13 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
         // cleared when the tab closes, so stray ids only cost a few KB.
         const q = pendingDataRef.current.get(ev.id);
         if (q) {
-          if (q.length < 200) q.push(ev.data || "");
+          if (q.length < 200) q.push(rawChunk);
         } else {
-          pendingDataRef.current.set(ev.id, [ev.data || ""]);
+          pendingDataRef.current.set(ev.id, [rawChunk]);
         }
         return;
       }
-      writeTermData(inst.term, ev.data || "");
+      writeTermData(inst.term, rawChunk);
     };
 
     const handleExit = (ev: TerminalExitEvent) => {
@@ -407,6 +494,9 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
       const code = typeof ev.code === "number" ? ev.code : 0;
       exitedIdsRef.current.add(ev.id);
       exitCodesRef.current.set(ev.id, code);
+      if (code !== 0) {
+        setErrorTabs((prev) => ({ ...prev, [ev.id]: true }));
+      }
       const inst = instRef.current.get(ev.id);
       if (inst && !inst.exited) {
         inst.exited = true;
@@ -649,6 +739,41 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
 
   /* ----- render */
 
+  const sendTerminalText = (snippet: string, reason: string) => {
+    if (!onInjectText || !snippet.trim()) return;
+    const clipped = snippet.length > 4500 ? snippet.slice(-4500) : snippet;
+    onInjectText(`${reason}\n\`\`\`text\n${clipped.trim()}\n\`\`\``);
+    setCtxMenu(null);
+    toast("终端内容已发送到对话输入框", "success", 1800);
+  };
+
+  const sendActiveSelection = () => {
+    const inst = instRef.current.get(activeId);
+    const sel = inst?.term.getSelection() || "";
+    if (!sel.trim()) return;
+    sendTerminalText(sel, "请帮我分析并修复以下终端输出/报错：");
+  };
+
+  const sendActiveError = () => {
+    const buf = outputBufRef.current.get(activeId) || "";
+    const recent = extractRecentError(buf);
+    if (!recent) return;
+    const code = exitCodesRef.current.get(activeId);
+    const header =
+      code != null && code !== 0
+        ? `终端命令非 0 退出（退出码 ${code}），请帮我分析并修复：`
+        : "检测到以下终端报错输出，请帮我分析并修复：";
+    sendTerminalText(recent, header);
+    setErrorTabs((prev) => {
+      const next = { ...prev };
+      delete next[activeId];
+      return next;
+    });
+  };
+
+  const activeHasSelection = Boolean(activeId && selectionByTab[activeId]);
+  const activeHasError = Boolean(activeId && errorTabs[activeId]);
+
   const safeHeight = Number.isFinite(height) ? Math.max(MIN_HEIGHT, Math.round(height)) : DEFAULT_HEIGHT;
   const rootHeight = maximized ? MAXIMIZED_HEIGHT : `${safeHeight}px`;
 
@@ -742,6 +867,44 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
         </div>
 
         <div className="term-actions">
+          {onInjectText && activeHasSelection && (
+            <button
+              type="button"
+              className="term-fix-btn"
+              title="将当前选中文本发给 Agent 修复"
+              onClick={sendActiveSelection}
+            >
+              <MessageSquare size={12} />
+              <span>发送选区修复</span>
+            </button>
+          )}
+          {onInjectText && activeHasError && (
+            <div className="term-error-pill">
+              <button
+                type="button"
+                className="term-fix-btn is-error"
+                title="一键将最近终端报错输出带入对话输入框"
+                onClick={sendActiveError}
+              >
+                <AlertTriangle size={12} />
+                <span>发给 Agent 修复</span>
+              </button>
+              <button
+                type="button"
+                className="term-error-dismiss"
+                aria-label="忽略报错提示"
+                onClick={() =>
+                  setErrorTabs((prev) => {
+                    const next = { ...prev };
+                    delete next[activeId];
+                    return next;
+                  })
+                }
+              >
+                <X size={11} />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className={cx("term-action", maximized && "active")}
@@ -764,7 +927,17 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
         </div>
       </div>
 
-      <div className="term-body" ref={bodyRef}>
+      <div
+        className="term-body"
+        ref={bodyRef}
+        onContextMenu={(e) => {
+          const inst = instRef.current.get(activeId);
+          const sel = inst?.term.getSelection() || "";
+          if (!sel.trim()) return;
+          e.preventDefault();
+          setCtxMenu({ x: e.clientX, y: e.clientY, text: sel });
+        }}
+      >
         <div className="term-panes" ref={panesRef}>
           {tabs.map((tab) => {
             const active = tab.id === activeId;
@@ -779,6 +952,40 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
             );
           })}
         </div>
+        {ctxMenu && (
+          <div
+            className="menu ctx-float-menu"
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {onInjectText && (
+              <button
+                type="button"
+                className="menu-item"
+                onClick={() => sendTerminalText(ctxMenu.text, "请帮我分析并修复以下终端报错：")}
+              >
+                <MessageSquare size={13} />
+                <span>发给 Agent 修复</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="menu-item"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard?.writeText(ctxMenu.text);
+                  toast("已复制终端选中内容", "success", 1500);
+                } catch {
+                  toastError("复制失败");
+                }
+                setCtxMenu(null);
+              }}
+            >
+              <Copy size={13} />
+              <span>复制</span>
+            </button>
+          </div>
+        )}
 
         {tabs.length === 0 && (
           <div className="term-empty">

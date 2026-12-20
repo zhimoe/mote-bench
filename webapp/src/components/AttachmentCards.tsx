@@ -5,6 +5,8 @@ import { attachmentLabel, isPdfAttachment } from "../lib/attachments";
 import { cx, formatBytes } from "../lib/format";
 import type { ArtifactPreview, AttachmentMeta } from "../types";
 import { Modal, Spinner } from "./ui";
+import { SpreadsheetPreview } from "./panels/SpreadsheetPreview";
+import { SandboxedPreview } from "./panels/SandboxedPreview";
 
 function dataUrlToBlobUrl(dataUrl: string): string {
   const comma = dataUrl.indexOf(",");
@@ -150,12 +152,25 @@ export function MessageAttachments({
           <div className="att-preview-state is-error">
             <span>{preview.error}</span>
           </div>
+        ) : preview.data?.kind === "spreadsheet" && preview.data.sheets ? (
+          <SpreadsheetPreview sheets={preview.data.sheets} compact />
         ) : preview.data?.kind === "pdf" && preview.data.dataUrl ? (
           <PdfFrame dataUrl={preview.data.dataUrl} name={preview.data.name || active?.name || "PDF"} />
         ) : preview.data?.kind === "image" && preview.data.dataUrl ? (
           <div className="att-preview-image">
             <img src={preview.data.dataUrl} alt={active?.name || "附件预览"} />
           </div>
+        ) : preview.data?.kind === "html" ||
+          preview.data?.kind === "svg" ||
+          preview.data?.kind === "mermaid" ? (
+          <SandboxedPreview
+            kind={preview.data.kind}
+            name={preview.data.name || active?.name || "preview"}
+            text={preview.data.text || ""}
+            dataUrl={preview.data.dataUrl}
+            truncated={preview.data.truncated}
+            compact
+          />
         ) : preview.data?.binary ? (
           <div className="att-preview-state">
             <span>该文件为二进制格式，暂不支持在内置预览中查看。</span>

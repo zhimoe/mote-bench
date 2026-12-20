@@ -302,6 +302,16 @@ export interface ArtifactPreview {
   size: number;
   kind?: string;
   dataUrl?: string;
+  sheets?: SheetPreview[];
+}
+
+export interface SheetPreview {
+  name: string;
+  rows: string[][];
+  totalRows: number;
+  totalCols: number;
+  truncatedRows?: boolean;
+  truncatedCols?: boolean;
 }
 
 export interface AgentReport {
@@ -517,6 +527,9 @@ export interface RuntimeSettings {
   webSearchProvider: string;
   webBrowserEnabled: boolean;
   webBrowserBinary: string;
+  webBrowserHeaded: boolean;
+  webBrowserPersistProfile: boolean;
+  webBrowserProfileDir: string;
   pluginsEnabled: boolean;
 }
 
@@ -559,7 +572,23 @@ export interface SkillRecord {
   scope: string;
   editable: boolean;
   loaded: boolean;
+  enabled: boolean;
   content: string;
+}
+
+export interface ExternalSkillItem {
+  dir: string;
+  name: string;
+  description: string;
+  path: string;
+  exists: boolean;
+  conflictName?: string;
+}
+
+export interface ImportSkillsResult {
+  imported: string[];
+  skipped: string[];
+  errors: string[];
 }
 
 export interface SkillsLibrary {
@@ -612,6 +641,11 @@ export interface BrowserStatus {
   resolvedBin?: string;
   binaryAvailable: boolean;
   enabled: boolean;
+  headed: boolean;
+  persistProfile: boolean;
+  profileDir: string;
+  profileExists: boolean;
+  profileSizeBytes: number;
 }
 
 export interface Diagnostics {
@@ -670,6 +704,7 @@ export interface Entry {
 export interface Preview {
   text: string;
   rows: [][];
+  sheets?: SheetPreview[];
   binary: boolean;
   partial: boolean;
   revision: string;

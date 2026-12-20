@@ -351,6 +351,9 @@ let runtimeSettings: T.RuntimeSettings = {
   webSearchProvider: "duckduckgo",
   webBrowserEnabled: true,
   webBrowserBinary: "agent-browser",
+  webBrowserHeaded: false,
+  webBrowserPersistProfile: true,
+  webBrowserProfileDir: "",
   pluginsEnabled: true,
 };
 
@@ -365,10 +368,10 @@ let mcpServers: T.MCPServerView[] = [
 /* --------------------------------- skills -------------------------------- */
 
 let skills: T.SkillRecord[] = [
-  { name: "changelog", description: "Turn merged commits into a polished changelog section grouped by type.", dir: "changelog", path: "~/.config/mote/skills/changelog/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, content: `---\nname: "changelog"\ndescription: "Turn merged commits into a polished changelog section grouped by type."\n---\n\nInspect recent commits with git log, group them into Features, Fixes, and Internal, and write a concise changelog entry with PR links when available.\n` },
-  { name: "codereview", description: "Review a diff for correctness, regressions, and missing tests.", dir: "codereview", path: "~/.config/mote/skills/codereview/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, content: `---\nname: "codereview"\ndescription: "Review a diff for correctness, regressions, and missing tests."\n---\n\nRead the current diff, trace affected call sites, and report findings ordered by severity with exact file and line references. Do not edit code unless asked.\n` },
-  { name: "release-notes", description: "Draft release notes and a verification checklist for this repository.", dir: "release-notes", path: `${DIR}/.mote/skills/release-notes/SKILL.md`, source: "workspace", scope: "workspace", editable: true, loaded: true, content: `---\nname: "release-notes"\ndescription: "Draft release notes and a verification checklist for this repository."\n---\n\nCollect merged changes since the last tag, summarize user-facing impact, and include a short verification checklist.\n` },
-  { name: "office-docs", description: "Shared Office document toolkit from ~/.agents/skills.", dir: "office-docs", path: "~/.agents/skills/office-docs/SKILL.md", source: "user", scope: "shared", editable: false, loaded: true, content: `---\nname: "office-docs"\ndescription: "Shared Office document toolkit from ~/.agents/skills."\n---\n\nShared skill managed for all agents on this machine. Create and edit DOCX, XLSX, and PPTX files using the Python helpers in this skill folder.\n` },
+  { name: "changelog", description: "Turn merged commits into a polished changelog section grouped by type.", dir: "changelog", path: "~/.config/mote/skills/changelog/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "changelog"\ndescription: "Turn merged commits into a polished changelog section grouped by type."\n---\n\nInspect recent commits with git log, group them into Features, Fixes, and Internal, and write a concise changelog entry with PR links when available.\n` },
+  { name: "codereview", description: "Review a diff for correctness, regressions, and missing tests.", dir: "codereview", path: "~/.config/mote/skills/codereview/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "codereview"\ndescription: "Review a diff for correctness, regressions, and missing tests."\n---\n\nRead the current diff, trace affected call sites, and report findings ordered by severity with exact file and line references. Do not edit code unless asked.\n` },
+  { name: "release-notes", description: "Draft release notes and a verification checklist for this repository.", dir: "release-notes", path: `${DIR}/.mote/skills/release-notes/SKILL.md`, source: "workspace", scope: "workspace", editable: true, loaded: true, enabled: true, content: `---\nname: "release-notes"\ndescription: "Draft release notes and a verification checklist for this repository."\n---\n\nCollect merged changes since the last tag, summarize user-facing impact, and include a short verification checklist.\n` },
+  { name: "office-docs", description: "Shared Office document toolkit from ~/.agents/skills.", dir: "office-docs", path: "~/.agents/skills/office-docs/SKILL.md", source: "user", scope: "shared", editable: false, loaded: true, enabled: true, content: `---\nname: "office-docs"\ndescription: "Shared Office document toolkit from ~/.agents/skills."\n---\n\nShared skill managed for all agents on this machine. Create and edit DOCX, XLSX, and PPTX files using the Python helpers in this skill folder.\n` },
 ];
 
 let globalRules = `# Personal rules\n\n- Prefer small, focused diffs and explain trade-offs briefly.\n- Always run the narrowest relevant test before concluding.\n- Never commit secrets or edit .env files.\n- When reviewing code, lead with concrete findings and file references.\n`;
@@ -807,7 +810,7 @@ const handlers: Record<string, Handler> = {
     const existing = skills.find((s) => s.name === name && (s.scope === "user" || s.scope === "workspace") && s.editable);
     const rec: T.SkillRecord = {
       name, description, dir: existing?.dir || name, path: scope === "user" ? `~/.config/mote/skills/${name}/SKILL.md` : `${DIR}/.mote/skills/${name}/SKILL.md`,
-      source: scope, scope, editable: true, loaded: true, content,
+      source: scope, scope, editable: true, loaded: true, enabled: true, content,
     };
     if (existing) skills = skills.map((s) => (s === existing ? rec : s));
     else skills = [...skills, rec];
@@ -816,6 +819,16 @@ const handlers: Record<string, Handler> = {
   DeleteSkill: (_dir: string, scope: string, folder: string) => {
     skills = skills.filter((s) => !(s.dir === folder && s.scope === scope));
   },
+  SetSkillEnabled: (_dir: string, name: string, enabled: boolean) => {
+    skills = skills.map((s) =>
+      s.name.toLowerCase() === name.toLowerCase() || s.dir.toLowerCase() === name.toLowerCase()
+        ? { ...s, enabled, loaded: enabled }
+        : s,
+    );
+    return { skills, userDir: "~/.config/mote/skills", workspaceDir: `${DIR}/.mote/skills`, workspaceTrusted: true };
+  },
+  ScanClaudeSkills: () => [],
+  ImportClaudeSkills: () => ({ imported: [], skipped: [], errors: [] }),
 
   RulesState: (_dir: string) => ({
     globalPath: "~/.config/mote/AGENTS.md",
@@ -1069,7 +1082,20 @@ const handlers: Record<string, Handler> = {
   PreviewCheckpoint: () => ({ revision: "cp-rev-1", partial: false, patch: PATCH_PALETTE }),
   RestoreCheckpoint: () => {},
   SaveCheckpoint: () => {},
-  BrowserStatus: () => ({ chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", configuredBin: "agent-browser", resolvedBin: "/usr/local/bin/agent-browser", binaryAvailable: true, enabled: runtimeSettings.webBrowserEnabled }),
+  BrowserStatus: () => ({
+    chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    configuredBin: "agent-browser",
+    resolvedBin: "/usr/local/bin/agent-browser",
+    binaryAvailable: true,
+    enabled: runtimeSettings.webBrowserEnabled,
+    headed: runtimeSettings.webBrowserHeaded,
+    persistProfile: runtimeSettings.webBrowserPersistProfile,
+    profileDir: runtimeSettings.webBrowserProfileDir || "~/.local/share/mote/browser-profile",
+    profileExists: true,
+    profileSizeBytes: 12 * 1024 * 1024,
+  }),
+  LaunchBrowserForLogin: () => {},
+  ClearBrowserProfile: () => {},
   Notify: () => {},
   Badge: () => {},
   TakePendingNotification: () => null,

@@ -2,10 +2,18 @@ package desktop
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
+
+	"github.com/zhimoe/mote-bench/internal/moteconfig"
 )
 
 func fileExists(path string) bool {
@@ -16,11 +24,16 @@ func fileExists(path string) bool {
 // BrowserStatus describes everything the settings page needs to explain how
 // Mote's browser tool will run.
 type BrowserStatus struct {
-	Chrome          string `json:"chrome"`
-	ConfiguredBin   string `json:"configuredBin"`
-	ResolvedBin     string `json:"resolvedBin,omitempty"`
-	BinaryAvailable bool   `json:"binaryAvailable"`
-	Enabled         bool   `json:"enabled"`
+	Chrome           string `json:"chrome"`
+	ConfiguredBin    string `json:"configuredBin"`
+	ResolvedBin      string `json:"resolvedBin,omitempty"`
+	BinaryAvailable  bool   `json:"binaryAvailable"`
+	Enabled          bool   `json:"enabled"`
+	Headed           bool   `json:"headed"`
+	PersistProfile   bool   `json:"persistProfile"`
+	ProfileDir       string `json:"profileDir"`
+	ProfileExists    bool   `json:"profileExists"`
+	ProfileSizeBytes int64  `json:"profileSizeBytes"`
 }
 
 func findChrome() string {
@@ -74,10 +87,105 @@ func resolveAgentBrowser(configured string) string {
 	if path, err := exec.LookPath(configured); err == nil {
 		return path
 	}
+	// Check MoteBench's bundled helper tools folder as a fallback.
+	if toolsDir := bundledToolsDir(resourcesDir()); toolsDir != "" {
+		exe := configured
+		if runtime.GOOS == "windows" && filepath.Ext(exe) == "" {
+			exe += ".exe"
+		}
+		candidate := filepath.Join(toolsDir, exe)
+		if fileExists(candidate) {
+			return candidate
+		}
+	}
 	return ""
 }
 
-// BrowserStatus reports Chrome and agent-browser availability for the settings UI.
+func profileDirStats(dir string) (bool, int64) {
+	if dir == "" {
+		return false, 0
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return false, 0
+	}
+	var total int64
+	seen := 0
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		seen++
+		if seen > 4000 {
+			return filepath.SkipAll
+		}
+		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+			total += fi.Size()
+		}
+		return nil
+	})
+	return true, total
+}
+
+func canonicalPathForGuard(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	var tail []string
+	cur := p
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func isUnsafeProfileRemovalTarget(dir, customConfigured string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return true
+	}
+	target := canonicalPathForGuard(dir)
+	if target == filepath.Clean(string(filepath.Separator)) || filepath.Dir(target) == target {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		h := canonicalPathForGuard(home)
+		if target == h {
+			return true
+		}
+		for _, rel := range []string{".ssh", ".aws", ".gnupg", filepath.Join(".config", "mote")} {
+			sec := canonicalPathForGuard(filepath.Join(h, rel))
+			if target == sec || strings.HasPrefix(target, sec+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	base := strings.ToLower(filepath.Base(target))
+	if strings.Contains(base, "browser-profile") {
+		return false
+	}
+	if custom := strings.TrimSpace(customConfigured); custom != "" {
+		if canonicalPathForGuard(moteconfig.ResolveBrowserProfileDir(custom)) == target && base != "" && base != "." {
+			return false
+		}
+	}
+	return true
+}
+
+// BrowserStatus reports Chrome, agent-browser, and persistent profile status for the settings UI.
 func (d *Desktop) BrowserStatus(ctx context.Context) BrowserStatus {
 	settings, _ := d.config.ReadSettings()
 	bin := settings.WebBrowserBinary
@@ -85,8 +193,104 @@ func (d *Desktop) BrowserStatus(ctx context.Context) BrowserStatus {
 		bin = "agent-browser"
 	}
 	resolved := resolveAgentBrowser(bin)
+	profileDir := moteconfig.ResolveBrowserProfileDir(settings.WebBrowserProfileDir)
+	exists, size := profileDirStats(profileDir)
 	return BrowserStatus{
-		Chrome: findChrome(), ConfiguredBin: bin, ResolvedBin: resolved,
-		BinaryAvailable: resolved != "", Enabled: settings.WebBrowserEnabled,
+		Chrome:           findChrome(),
+		ConfiguredBin:    bin,
+		ResolvedBin:      resolved,
+		BinaryAvailable:  resolved != "",
+		Enabled:          settings.WebBrowserEnabled,
+		Headed:           settings.WebBrowserHeaded,
+		PersistProfile:   settings.WebBrowserPersistProfile,
+		ProfileDir:       profileDir,
+		ProfileExists:    exists,
+		ProfileSizeBytes: size,
 	}
+}
+
+// LaunchBrowserForLogin opens a visible Chrome window bound to the managed
+// persistent profile so employees can complete SSO/QR login ahead of time.
+// Launching Chrome directly ensures closing the window flushes Cookies and
+// LocalStorage cleanly without leaving a background daemon holding the lock.
+func (d *Desktop) LaunchBrowserForLogin(ctx context.Context, targetURL string) error {
+	settings, err := d.config.ReadSettings()
+	if err != nil {
+		return err
+	}
+	rawURL := strings.TrimSpace(targetURL)
+	if rawURL == "" {
+		rawURL = "about:blank"
+	} else {
+		u, parseErr := url.Parse(rawURL)
+		if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("请输入有效的 http:// 或 https:// 网址（或留空打开空白页）")
+		}
+		rawURL = u.String()
+	}
+	profileDir := moteconfig.ResolveBrowserProfileDir(settings.WebBrowserProfileDir)
+	if err := os.MkdirAll(profileDir, 0o700); err != nil {
+		return fmt.Errorf("无法创建浏览器 Profile 目录：%w", err)
+	}
+	if chrome := findChrome(); chrome != "" {
+		cmd := exec.Command(chrome,
+			"--user-data-dir="+profileDir,
+			"--no-first-run",
+			"--no-default-browser-check",
+			rawURL,
+		)
+		if err := startDedicatedProcess(cmd); err != nil {
+			return fmt.Errorf("启动 Chrome 失败：%w", err)
+		}
+		go func() { _ = cmd.Wait() }()
+		d.record("", "", "browser.launchLogin", rawURL, nil)
+		return nil
+	}
+	bin := resolveAgentBrowser(settings.WebBrowserBinary)
+	if bin == "" {
+		return errors.New("未找到 Chrome 或 agent-browser，请先安装 Google Chrome")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	args := []string{"--session", "mote-login", "--headed", "--profile", profileDir, "open"}
+	if rawURL != "about:blank" {
+		args = append(args, rawURL)
+	}
+	cmd := exec.CommandContext(cctx, bin, args...)
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		return fmt.Errorf("启动工作台浏览器失败：%w\n%s", runErr, strings.TrimSpace(string(out)))
+	}
+	d.record("", "", "browser.launchLogin", rawURL, nil)
+	return nil
+}
+
+// ClearBrowserProfile closes active agent browser sessions and wipes the
+// managed persistent Chrome profile directory so saved SSO/Cookie state resets.
+func (d *Desktop) ClearBrowserProfile(ctx context.Context) error {
+	settings, err := d.config.ReadSettings()
+	if err != nil {
+		return err
+	}
+	profileDir := moteconfig.ResolveBrowserProfileDir(settings.WebBrowserProfileDir)
+	if isUnsafeProfileRemovalTarget(profileDir, settings.WebBrowserProfileDir) {
+		return fmt.Errorf("出于安全保护，拒绝删除路径 %q", profileDir)
+	}
+	// Close any login session gracefully first.
+	if bin := resolveAgentBrowser(settings.WebBrowserBinary); bin != "" {
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		cmd := exec.CommandContext(cctx, bin, "--session", "mote-login", "close")
+		_ = cmd.Run()
+		cancel()
+	}
+	// Close active workspace runtimes so their browser daemons release profile locks.
+	if d.mote != nil {
+		d.mote.CloseAll()
+	}
+	time.Sleep(400 * time.Millisecond)
+	if err := os.RemoveAll(profileDir); err != nil {
+		return fmt.Errorf("清除登录态失败：%w（请先关闭工作台打开的 Chrome 窗口后再重试）", err)
+	}
+	d.record("", "", "browser.clearProfile", profileDir, nil)
+	return nil
 }

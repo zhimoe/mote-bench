@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import type { JSX } from "react";
+import { MessageSquare } from "lucide-react";
 import { cx } from "../../lib/format";
 
 type DiffRowKind = "add" | "del" | "ctx" | "hunk" | "note";
@@ -144,6 +145,7 @@ export function DiffView({
   searchQuery,
   comments,
   onAddComment,
+  onSendHunk,
 }: {
   patch: string;
   file?: string;
@@ -152,11 +154,38 @@ export function DiffView({
   searchQuery?: string;
   comments?: DiffComment[];
   onAddComment?: (target: DiffCommentTarget, text: string) => void;
+  onSendHunk?: (hunk: { header: string; patch: string }) => void;
 }): JSX.Element {
   const rows = useMemo(() => parseUnifiedDiff(patch || ""), [patch]);
   const [draft, setDraft] = useState<{ rowIndex: number; text: string } | null>(null);
   const q = (searchQuery || "").trim();
   const qLower = q.toLowerCase();
+
+  // Map each hunk row index to the full raw hunk text so callers can send individual hunks to chat.
+  const hunkPatches = useMemo(() => {
+    const map = new Map<number, { header: string; patch: string }>();
+    let startIdx = -1;
+    let lines: string[] = [];
+    let header = "";
+    const flush = () => {
+      if (startIdx >= 0) map.set(startIdx, { header, patch: lines.join("\n") });
+    };
+    rows.forEach((row, idx) => {
+      if (row.kind === "hunk") {
+        flush();
+        startIdx = idx;
+        header = row.text;
+        lines = [row.text];
+      } else if (startIdx >= 0) {
+        if (row.kind === "add") lines.push("+" + row.text);
+        else if (row.kind === "del") lines.push("-" + row.text);
+        else if (row.kind === "ctx") lines.push(" " + row.text);
+        else lines.push("\\ " + row.text);
+      }
+    });
+    flush();
+    return map;
+  }, [rows]);
 
   const visible = useMemo(() => {
     const indexed = rows.map((row, i) => ({ row, i }));
@@ -190,11 +219,23 @@ export function DiffView({
         <div className="diff-scroll selectable" role="table" aria-label={file ? `Diff for ${file}` : "Diff"}>
           {visible.map(({ row, i }) => {
             if (row.kind === "hunk") {
+              const hunkPayload = hunkPatches.get(i);
               return (
                 <div key={i} className="diff-row diff-row-hunk">
                   <span className="diff-hunk-text mono">
                     <Highlight text={row.text} query={q} />
                   </span>
+                  {onSendHunk && hunkPayload && (
+                    <button
+                      type="button"
+                      className="diff-hunk-send"
+                      title="将此更改块发送到对话审查或修改"
+                      onClick={() => onSendHunk(hunkPayload)}
+                    >
+                      <MessageSquare size={11} />
+                      <span>发送到对话</span>
+                    </button>
+                  )}
                 </div>
               );
             }

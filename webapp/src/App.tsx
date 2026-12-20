@@ -51,6 +51,7 @@ import type {
   RuntimeSettings,
   Session,
   SessionState,
+  SkillRecord,
   UsageReport,
   WatchEvent,
   WorkspaceInfo,
@@ -221,6 +222,7 @@ export default function App() {
   const [platform, setPlatform] = useState<string>(() => (isMacPlatform() ? "darwin" : "other"));
   const [settingsDefaults, setSettingsDefaults] = useState<RuntimeSettings | null>(null);
   const [commands, setCommands] = useState<CustomCommandView[]>([]);
+  const [skills, setSkills] = useState<SkillRecord[]>([]);
 
   const [runtimes, setRuntimes] = useState<Record<string, RuntimeState>>({});
   const runtimesRef = useRef(runtimes);
@@ -301,6 +303,7 @@ export default function App() {
   const fetchCommands = useCallback(async (dir: string) => {
     if (!dir) {
       setCommands([]);
+      setSkills([]);
       return;
     }
     try {
@@ -308,6 +311,12 @@ export default function App() {
       setCommands(list || []);
     } catch {
       setCommands([]);
+    }
+    try {
+      const lib = await call("SkillsLibrary", dir);
+      setSkills((lib?.skills || []).filter((s) => s.enabled !== false));
+    } catch {
+      setSkills([]);
     }
   }, []);
 
@@ -1777,6 +1786,7 @@ export default function App() {
                   effort={currentEffort}
                   mode={currentMode}
                   commands={commands}
+                  skills={skills}
                   workspaceName={activeFolder?.name || "工作区"}
                   workspaceStatus={activeStatus}
                   runtimeAvailable={runtimeAvailable}
@@ -1834,6 +1844,7 @@ export default function App() {
                           effort={currentEffort}
                           mode={currentMode}
                           commands={commands}
+                          skills={skills}
                           hero
                           autoFocus
                           prefill={welcomePrefill}
@@ -1883,6 +1894,7 @@ export default function App() {
               theme={effectiveTheme}
               height={termHeight}
               onHeightChange={(h) => setTermHeight(h)}
+              onInjectText={injectComposer}
             />
           </div>
 

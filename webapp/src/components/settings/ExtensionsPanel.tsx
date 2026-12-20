@@ -4,6 +4,9 @@ import {
   AlertCircle,
   Check,
   Chrome,
+  Copy,
+  ExternalLink,
+  FolderOpen,
   Globe2,
   Info,
   Package,
@@ -12,10 +15,11 @@ import {
   RotateCcw,
   Save,
   Terminal,
+  Trash2,
   Zap,
 } from "lucide-react";
 import { call } from "../../bridge";
-import { cx } from "../../lib/format";
+import { cx, formatBytes } from "../../lib/format";
 import type { BrowserStatus, MoteState, RuntimeSettings } from "../../types";
 import {
   Button,
@@ -31,6 +35,9 @@ import {
 interface WebDraft {
   webBrowserEnabled: boolean;
   webBrowserBinary: string;
+  webBrowserHeaded: boolean;
+  webBrowserPersistProfile: boolean;
+  webBrowserProfileDir: string;
   webFetchEnabled: boolean;
   webSearchProvider: string;
 }
@@ -64,6 +71,9 @@ function draftFromSettings(settings: RuntimeSettings): WebDraft {
   return {
     webBrowserEnabled: Boolean(settings.webBrowserEnabled),
     webBrowserBinary: settings.webBrowserBinary ?? "",
+    webBrowserHeaded: Boolean(settings.webBrowserHeaded),
+    webBrowserPersistProfile: settings.webBrowserPersistProfile !== false,
+    webBrowserProfileDir: settings.webBrowserProfileDir ?? "",
     webFetchEnabled: Boolean(settings.webFetchEnabled),
     webSearchProvider: settings.webSearchProvider || "duckduckgo",
   };
@@ -94,6 +104,9 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [savingWeb, setSavingWeb] = useState(false);
   const [pluginsBusy, setPluginsBusy] = useState(false);
+  const [loginUrl, setLoginUrl] = useState("");
+  const [launchingChrome, setLaunchingChrome] = useState(false);
+  const [clearingProfile, setClearingProfile] = useState(false);
 
   const seqRef = useRef(0);
 
@@ -168,6 +181,9 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     return (
       web.webBrowserEnabled !== Boolean(settings.webBrowserEnabled) ||
       normalizeBaseUrl(web.webBrowserBinary) !== normalizeBaseUrl(settings.webBrowserBinary ?? "") ||
+      web.webBrowserHeaded !== Boolean(settings.webBrowserHeaded) ||
+      web.webBrowserPersistProfile !== (settings.webBrowserPersistProfile !== false) ||
+      normalizeBaseUrl(web.webBrowserProfileDir) !== normalizeBaseUrl(settings.webBrowserProfileDir ?? "") ||
       web.webFetchEnabled !== Boolean(settings.webFetchEnabled) ||
       web.webSearchProvider !== (settings.webSearchProvider || "duckduckgo")
     );
@@ -178,12 +194,16 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     const trimmedWeb: WebDraft = {
       ...web,
       webBrowserBinary: web.webBrowserBinary.trim(),
+      webBrowserProfileDir: web.webBrowserProfileDir.trim(),
       webSearchProvider: web.webSearchProvider || "duckduckgo",
     };
     const nextSettings: RuntimeSettings = {
       ...settings,
       webBrowserEnabled: trimmedWeb.webBrowserEnabled,
       webBrowserBinary: trimmedWeb.webBrowserBinary,
+      webBrowserHeaded: trimmedWeb.webBrowserHeaded,
+      webBrowserPersistProfile: trimmedWeb.webBrowserPersistProfile,
+      webBrowserProfileDir: trimmedWeb.webBrowserProfileDir,
       webFetchEnabled: trimmedWeb.webFetchEnabled,
       webSearchProvider: trimmedWeb.webSearchProvider,
     };
@@ -199,6 +219,41 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
       toastError(err, "无法保存浏览器与网页设置");
     } finally {
       setSavingWeb(false);
+    }
+  };
+
+  const launchWorkbenchChrome = async () => {
+    if (launchingChrome) return;
+    setLaunchingChrome(true);
+    try {
+      await call("LaunchBrowserForLogin", loginUrl.trim());
+      toast("已打开工作台 Chrome。完成扫码/SSO 登录后直接关闭窗口即可自动保存登录态。", "success", 4200);
+      window.setTimeout(() => void load(true), 1200);
+    } catch (err) {
+      toastError(err, "无法打开工作台 Chrome");
+    } finally {
+      setLaunchingChrome(false);
+    }
+  };
+
+  const clearLoginState = async () => {
+    if (clearingProfile) return;
+    const ok = await confirmAction({
+      title: "清除浏览器登录态？",
+      message: `将清空持久化 Chrome Profile（${browser?.profileDir || "browser-profile"}）中保存的所有 Cookie、LocalStorage 和 SSO 登录会话。下次访问内网系统需要重新扫码登录。`,
+      confirmLabel: "确认清除",
+      danger: true,
+    });
+    if (!ok) return;
+    setClearingProfile(true);
+    try {
+      await call("ClearBrowserProfile");
+      toast("浏览器登录态已清除", "success");
+      await load(true);
+    } catch (err) {
+      toastError(err, "清除登录态失败");
+    } finally {
+      setClearingProfile(false);
     }
   };
 
@@ -389,6 +444,32 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                 </div>
                 <div className="sp-toggle-row">
                   <div className="sp-toggle-text">
+                    <span className="sp-toggle-label">有头模式（显示 Chrome 窗口）</span>
+                    <span className="sp-toggle-hint">
+                      打开可见的浏览器窗口，方便操作内网系统并在遇到扫码、SSO 或验证码时人工接管。
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={web.webBrowserHeaded}
+                    onChange={(next) => setWeb({ ...web, webBrowserHeaded: next })}
+                    label="有头模式"
+                  />
+                </div>
+                <div className="sp-toggle-row">
+                  <div className="sp-toggle-text">
+                    <span className="sp-toggle-label">持久化登录态（复用 Profile）</span>
+                    <span className="sp-toggle-hint">
+                      使用独立的工作台 Chrome Profile 目录保存 Cookie 与 LocalStorage，关闭后再次打开免重复扫码（不污染日常 Chrome）。
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={web.webBrowserPersistProfile}
+                    onChange={(next) => setWeb({ ...web, webBrowserPersistProfile: next })}
+                    label="持久化登录态"
+                  />
+                </div>
+                <div className="sp-toggle-row">
+                  <div className="sp-toggle-text">
                     <span className="sp-toggle-label">网页抓取</span>
                     <span className="sp-toggle-hint">允许 Mote 在不使用浏览器的情况下通过 HTTP 获取并阅读网页。</span>
                   </div>
@@ -403,7 +484,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
               <div className="ext-form-grid">
                 <Field
                   label="浏览器可执行文件路径"
-                  hint="agent-browser 的命令名称或绝对路径。留空则从 PATH 中解析。"
+                  hint="agent-browser 的命令名称或绝对路径。留空则优先从 PATH 或内置工具解析。"
                 >
                   <input
                     className="input input-mono"
@@ -431,11 +512,93 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                 </Field>
               </div>
 
+              <div className="ext-profile-box">
+                <Field
+                  label="自定义 Profile 目录（可选）"
+                  hint="留空则使用默认 Mote 数据目录下的 browser-profile/（不要填写 ~/.config/mote 下路径）。"
+                >
+                  <input
+                    className="input input-mono"
+                    value={web.webBrowserProfileDir}
+                    onChange={(e) => setWeb({ ...web, webBrowserProfileDir: e.target.value })}
+                    placeholder={browser?.profileDir || "~/.local/share/mote/browser-profile"}
+                    spellCheck={false}
+                  />
+                </Field>
+                <div className="ext-profile-meta">
+                  <div className="ext-profile-path-row">
+                    <span className="ext-profile-label">当前 Profile 路径</span>
+                    <span className={cx("sp-dot", browser?.profileExists ? "green" : "amber")} />
+                    <span className="ext-profile-state">
+                      {browser?.profileExists
+                        ? `已初始化 · ${formatBytes(browser.profileSizeBytes || 0)}`
+                        : "尚未创建（首次启动时生成）"}
+                    </span>
+                  </div>
+                  <div className="ext-profile-path mono selectable" title={browser?.profileDir}>
+                    {browser?.profileDir || "—"}
+                  </div>
+                </div>
+                <div className="ext-profile-actions">
+                  <input
+                    className="input input-sm input-mono ext-login-url"
+                    value={loginUrl}
+                    onChange={(e) => setLoginUrl(e.target.value)}
+                    placeholder="可选：预登录网址，如 https://oa.company.com"
+                    spellCheck={false}
+                  />
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    disabled={launchingChrome}
+                    onClick={() => void launchWorkbenchChrome()}
+                  >
+                    {launchingChrome ? <Spinner /> : <ExternalLink size={13} />}
+                    打开工作台 Chrome（提前登录）
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!browser?.profileDir}
+                    onClick={async () => {
+                      if (!browser?.profileDir) return;
+                      try {
+                        await navigator.clipboard?.writeText(browser.profileDir);
+                        toast("Profile 路径已复制", "success", 1800);
+                      } catch {
+                        toastError("无法复制路径");
+                      }
+                    }}
+                  >
+                    <Copy size={13} /> 复制路径
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!browser?.profileDir}
+                    onClick={() => {
+                      if (browser?.profileDir) void call("OpenPath", browser.profileDir).catch((e) => toastError(e));
+                    }}
+                  >
+                    <FolderOpen size={13} /> 打开目录
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={clearingProfile || !browser?.profileExists}
+                    onClick={() => void clearLoginState()}
+                  >
+                    {clearingProfile ? <Spinner /> : <Trash2 size={13} />}
+                    清除登录态
+                  </Button>
+                </div>
+              </div>
+
               <div className="ext-note">
                 <Info size={14} />
                 <span>
-                  agent-browser 由 Mote 的 <code className="sp-code">browser</code> 工具调用。登录状态和
-                  Cookie 会保存在此机器的 agent-browser 配置文件中。
+                  登录状态（Cookie / LocalStorage）保存在上述独立 Profile 中，关闭由 Agent 打开的 Chrome 后自动落盘复用；
+                  与 <code className="sp-code">web.allowed_domains</code> 同时启用会冲突（agent-browser 安全限制）。
                 </span>
               </div>
             </>

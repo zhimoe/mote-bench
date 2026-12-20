@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Command,
   Copy,
+  Download,
   FolderOpen,
   Lock,
   Pencil,
@@ -22,7 +23,7 @@ import {
 } from "lucide-react";
 import { call } from "../../bridge";
 import { cx, modKey } from "../../lib/format";
-import type { CustomCommandView, SkillRecord, SkillsLibrary } from "../../types";
+import type { CustomCommandView, ExternalSkillItem, SkillRecord, SkillsLibrary } from "../../types";
 import {
   Button,
   EmptyState,
@@ -33,6 +34,7 @@ import {
   Modal,
   SearchInput,
   Spinner,
+  Toggle,
   confirmAction,
   toast,
   toastError,
@@ -257,6 +259,8 @@ export function SkillsPanel({
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
   const [cmdsOpen, setCmdsOpen] = useLocalState<boolean>("mote.skills.commandsOpen", true);
   const [cmdEditor, setCmdEditor] = useState<{ command: CustomCommandView | null } | null>(null);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const seqRef = useRef(0);
 
@@ -382,6 +386,27 @@ export function SkillsPanel({
     await refreshLibrary();
   };
 
+  const handleToggleSkill = async (skill: SkillRecord, enabled: boolean) => {
+    const key = skillKey(skill);
+    if (togglingKey) return;
+    setTogglingKey(key);
+    try {
+      const next = await call("SetSkillEnabled", dir, skill.name || skill.dir, enabled);
+      setLib(next);
+      setEditorVersion((n) => n + 1);
+      toast(
+        enabled
+          ? `已启用技能 ${skill.name || skill.dir}`
+          : `已禁用技能 ${skill.name || skill.dir}（目录保留，不占用 Prompt 预算）`,
+        "success",
+      );
+    } catch (err) {
+      toastError(err, "无法切换技能状态");
+    } finally {
+      setTogglingKey(null);
+    }
+  };
+
   const handleSkillCreated = async (saved: SkillRecord | null, scope: string, typedName: string) => {
     const next = await refreshLibrary();
     setCreating(false);
@@ -485,16 +510,26 @@ export function SkillsPanel({
               <span className="sp-label">
                 技能库 <span className="sp-label-count">{allSkills.length}</span>
               </span>
-              <Button
-                size="sm"
-                variant="soft"
-                onClick={() => {
-                  setCreating(true);
-                  setSelectedKey(null);
-                }}
-              >
-                <Plus /> 新建技能
-              </Button>
+              <div className="skills-list-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="从 ~/.claude/skills 扫描并一键导入"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Download size={13} /> 导入
+                </Button>
+                <Button
+                  size="sm"
+                  variant="soft"
+                  onClick={() => {
+                    setCreating(true);
+                    setSelectedKey(null);
+                  }}
+                >
+                  <Plus /> 新建
+                </Button>
+              </div>
             </div>
             <SearchInput value={search} onChange={setSearch} placeholder="搜索技能…" icon={<Search />} />
             <div className="skills-chips" role="tablist" aria-label="按范围筛选技能">
@@ -533,16 +568,25 @@ export function SkillsPanel({
                   {group.items.map((skill) => {
                     const key = skillKey(skill);
                     const active = !creating && selectedKey === key;
+                    const enabled = skill.enabled !== false;
                     return (
-                      <button
+                      <div
                         key={key}
-                        type="button"
                         role="option"
+                        tabIndex={0}
                         aria-selected={active}
-                        className={cx("skills-row", `scope-${skill.scope}`, active && "active")}
+                        className={cx("skills-row", `scope-${skill.scope}`, active && "active", !enabled && "is-disabled")}
                         onClick={() => {
                           setCreating(false);
                           setSelectedKey(key);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setCreating(false);
+                            setSelectedKey(key);
+                          }
                         }}
                       >
                         <span className="skills-row-icon">
@@ -551,11 +595,15 @@ export function SkillsPanel({
                         <span className="skills-row-main">
                           <span className="skills-row-name-line">
                             <span className="skills-row-name">{skill.name || skill.dir}</span>
-                            {skill.loaded && (
+                            {!enabled ? (
+                              <span className="skills-pill-disabled" title="已禁用，不注入 Prompt 也不占 16 KiB 预算">
+                                已禁用
+                              </span>
+                            ) : skill.loaded ? (
                               <span className="skills-pill-loaded" title="由 Mote 加载">
                                 已加载
                               </span>
-                            )}
+                            ) : null}
                             {!skill.editable && (
                               <span className="skills-row-lock" title="只读">
                                 <Lock size={10} />
@@ -565,10 +613,18 @@ export function SkillsPanel({
                           <span className="skills-row-desc">{skill.description || "无描述"}</span>
                         </span>
                         <span
-                          className={cx("skills-source-dot", `scope-${skill.scope}`)}
-                          title={`${scopeLabel(skill.scope)} · 来源：${skill.source || skill.scope}`}
-                        />
-                      </button>
+                          className="skills-row-toggle"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <Toggle
+                            checked={enabled}
+                            disabled={togglingKey === key}
+                            label={enabled ? `禁用 ${skill.name || skill.dir}` : `启用 ${skill.name || skill.dir}`}
+                            onChange={(next) => void handleToggleSkill(skill, next)}
+                          />
+                        </span>
+                      </div>
                     );
                   })}
                 </div>
@@ -594,6 +650,8 @@ export function SkillsPanel({
                 key={`${skillKey(selectedSkill)}:${editorVersion}`}
                 dir={dir}
                 skill={selectedSkill}
+                toggling={togglingKey === skillKey(selectedSkill)}
+                onToggle={(next) => void handleToggleSkill(selectedSkill, next)}
                 onSaved={(saved) => handleSkillSaved(saved, selectedSkill)}
                 onDeleted={handleSkillDeleted}
               />
@@ -603,6 +661,8 @@ export function SkillsPanel({
                 dir={dir}
                 skill={selectedSkill}
                 takenNames={userNames}
+                toggling={togglingKey === skillKey(selectedSkill)}
+                onToggle={(next) => void handleToggleSkill(selectedSkill, next)}
                 onDuplicated={handleDuplicated}
               />
             )
@@ -723,6 +783,17 @@ export function SkillsPanel({
           </div>
         )}
       </section>
+
+      {importOpen && (
+        <ClaudeSkillsImportModal
+          dir={dir}
+          onClose={() => setImportOpen(false)}
+          onImported={async () => {
+            setImportOpen(false);
+            await refreshLibrary();
+          }}
+        />
+      )}
 
       {cmdEditor && (
         <CommandEditor
@@ -851,11 +922,15 @@ function CommandEditor({
 function SkillEditor({
   dir,
   skill,
+  toggling,
+  onToggle,
   onSaved,
   onDeleted,
 }: {
   dir: string;
   skill: SkillRecord;
+  toggling: boolean;
+  onToggle: (enabled: boolean) => void;
   onSaved: (saved: SkillRecord | null) => Promise<void> | void;
   onDeleted: () => Promise<void> | void;
 }): JSX.Element {
@@ -925,15 +1000,26 @@ function SkillEditor({
           <div className="skills-detail-name-row">
             <span className="skills-detail-name">{displayName}</span>
             <span className={cx("badge", `badge-${scopeTone(skill.scope)}`)}>{scopeLabel(skill.scope)}</span>
-            {skill.loaded && (
+            {skill.enabled === false ? (
+              <span className="badge badge-plain">已禁用</span>
+            ) : skill.loaded ? (
               <span className="badge badge-green">
                 <Check size={11} /> 已加载
               </span>
-            )}
+            ) : null}
           </div>
           <div className="skills-detail-path" title={skill.path}>
             {skill.path}
           </div>
+        </div>
+        <div className="skills-detail-toggle">
+          <span className="skills-toggle-text">{skill.enabled === false ? "已禁用" : "启用"}</span>
+          <Toggle
+            checked={skill.enabled !== false}
+            disabled={toggling}
+            label={skill.enabled === false ? "启用技能" : "禁用技能"}
+            onChange={onToggle}
+          />
         </div>
       </div>
 
@@ -1014,11 +1100,15 @@ function SkillReadOnly({
   dir,
   skill,
   takenNames,
+  toggling,
+  onToggle,
   onDuplicated,
 }: {
   dir: string;
   skill: SkillRecord;
   takenNames: Set<string>;
+  toggling: boolean;
+  onToggle: (enabled: boolean) => void;
   onDuplicated: (saved: SkillRecord | null, copyName: string) => Promise<void> | void;
 }): JSX.Element {
   const parsed = useMemo(() => parseFrontmatter(skill.content || ""), [skill.content]);
@@ -1059,11 +1149,13 @@ function SkillReadOnly({
           <div className="skills-detail-name-row">
             <span className="skills-detail-name">{skill.name || skill.dir}</span>
             <span className={cx("badge", `badge-${scopeTone(skill.scope)}`)}>{scopeLabel(skill.scope)}</span>
-            {skill.loaded && (
+            {skill.enabled === false ? (
+              <span className="badge badge-plain">已禁用</span>
+            ) : skill.loaded ? (
               <span className="badge badge-green">
                 <Check size={11} /> 已加载
               </span>
-            )}
+            ) : null}
             <span className="badge badge-plain">
               <Lock size={10} /> 只读
             </span>
@@ -1071,6 +1163,15 @@ function SkillReadOnly({
           <div className="skills-detail-path" title={skill.path}>
             {skill.path}
           </div>
+        </div>
+        <div className="skills-detail-toggle">
+          <span className="skills-toggle-text">{skill.enabled === false ? "已禁用" : "启用"}</span>
+          <Toggle
+            checked={skill.enabled !== false}
+            disabled={toggling}
+            label={skill.enabled === false ? "启用技能" : "禁用技能"}
+            onChange={onToggle}
+          />
         </div>
       </div>
 
@@ -1334,5 +1435,175 @@ function CommandCard({
       </div>
       {open && <pre className="skills-cmd-preview selectable">{body || "暂无内容。"}</pre>}
     </div>
+  );
+}
+
+/* ------------------------------------------------- import ~/.claude/skills */
+
+function ClaudeSkillsImportModal({
+  dir,
+  onClose,
+  onImported,
+}: {
+  dir: string;
+  onClose: () => void;
+  onImported: () => Promise<void> | void;
+}): JSX.Element {
+  const [items, setItems] = useState<ExternalSkillItem[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [overwrite, setOverwrite] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    call("ScanClaudeSkills")
+      .then((list) => {
+        if (!alive) return;
+        const arr = Array.isArray(list) ? list : [];
+        setItems(arr);
+        setSelected(new Set(arr.filter((x) => !x.exists).map((x) => x.dir)));
+        setError(null);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setError(errMessage(e, "扫描 ~/.claude/skills 失败"));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const list = items || [];
+  const conflictSelected = list.filter((it) => selected.has(it.dir) && it.exists);
+  const allSelected = list.length > 0 && selected.size === list.length;
+
+  const toggleItem = (folder: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (allSelected) setSelected(new Set());
+    else setSelected(new Set(list.map((it) => it.dir)));
+  };
+
+  const submit = async () => {
+    if (selected.size === 0 || importing) return;
+    if (conflictSelected.length > 0 && overwrite) {
+      const ok = await confirmAction({
+        title: `覆盖 ${conflictSelected.length} 个重名技能？`,
+        message: `将用 ~/.claude/skills 中的版本覆盖：${conflictSelected.map((c) => c.name).join("、")}。`,
+        confirmLabel: "覆盖并导入",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setImporting(true);
+    try {
+      const res = await call("ImportClaudeSkills", dir, Array.from(selected), overwrite);
+      const parts: string[] = [];
+      if (res.imported.length) parts.push(`已导入 ${res.imported.length} 个`);
+      if (res.skipped.length) parts.push(`跳过 ${res.skipped.length} 个重名`);
+      if (res.errors.length) parts.push(`失败 ${res.errors.length} 个`);
+      toast(parts.join("，") || "未导入任何技能", res.errors.length ? "error" : "success");
+      await onImported();
+    } catch (e) {
+      toastError(e, "导入技能失败");
+      setImporting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={() => !importing && onClose()}
+      title="从 ~/.claude/skills 导入"
+      subtitle="扫描本机 Claude Code 技能目录（支持软链接），勾选后复制到 ~/.config/mote/skills。"
+      icon={<Download size={16} />}
+      size="lg"
+      footer={
+        <>
+          <Button variant="ghost" disabled={importing} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            disabled={importing || selected.size === 0 || loading}
+            onClick={() => void submit()}
+          >
+            {importing ? <Spinner /> : <Download size={14} />}
+            {importing ? "导入中…" : `导入所选（${selected.size}）`}
+          </Button>
+        </>
+      }
+    >
+      {loading ? (
+        <div className="sp-loading">
+          <Spinner /> 正在扫描 ~/.claude/skills…
+        </div>
+      ) : error ? (
+        <Hint tone="danger">{error}</Hint>
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={<FolderOpen size={20} />}
+          title="未发现可导入技能"
+          description="~/.claude/skills 目录不存在，或其中没有包含 SKILL.md 的技能子目录。"
+        />
+      ) : (
+        <div className="skills-import">
+          <div className="skills-import-head">
+            <label className="skills-import-check">
+              <input type="checkbox" checked={allSelected} onChange={toggleAll} />
+              <span>全选（{selected.size}/{list.length}）</span>
+            </label>
+            <label className="skills-import-check">
+              <input
+                type="checkbox"
+                checked={overwrite}
+                onChange={(e) => setOverwrite(e.target.checked)}
+              />
+              <span>覆盖重名技能</span>
+            </label>
+          </div>
+          {conflictSelected.length > 0 && !overwrite && (
+            <Hint tone="warn">
+              已勾选 {conflictSelected.length} 个重名技能（{conflictSelected.map((c) => c.name).join("、")}），未开启覆盖时会自动跳过。
+            </Hint>
+          )}
+          <div className="skills-import-list">
+            {list.map((it) => {
+              const checked = selected.has(it.dir);
+              return (
+                <label key={it.dir} className={cx("skills-import-row", checked && "selected")}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleItem(it.dir)}
+                  />
+                  <div className="skills-import-main">
+                    <div className="skills-import-title">
+                      <span className="mono">{it.name}</span>
+                      {it.dir !== it.name && <span className="skills-import-dir">({it.dir})</span>}
+                      {it.exists && <span className="badge badge-amber">已存在</span>}
+                    </div>
+                    <div className="skills-import-desc">{it.description || "无描述"}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
