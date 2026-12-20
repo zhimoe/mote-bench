@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
 
+	"github.com/zhimoe/mote-bench/internal/desktop"
 	"github.com/zhimoe/mote-bench/internal/workspace"
 )
 
@@ -40,6 +42,20 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	scenario := os.Getenv("DESKTOP_EVAL_CASE")
+	if scenario == "resume" {
+		// Reuse only a retained test fixture. Never auto-remove an input directory.
+		check(os.Remove(dir))
+		dir = os.Getenv("DESKTOP_EVAL_RESUME")
+		marker, err := os.ReadFile(filepath.Join(dir, ".desktop-eval"))
+		check(err)
+		if string(marker) != "interrupted" {
+			panic("invalid resume fixture")
+		}
+	}
+	if scenario == "interrupt" {
+		check(os.WriteFile(filepath.Join(dir, ".desktop-eval"), []byte("interrupted"), 0600))
+	}
 	cfgDir := filepath.Join(dir, "config")
 	dataDir := filepath.Join(dir, "mote-data")
 	check(os.MkdirAll(cfgDir, 0o700))
@@ -59,7 +75,7 @@ func TestMain(m *testing.M) {
 		check(os.Setenv("MOTE_BENCH_MOTE", bin))
 	}
 
-	mock := mockLLMServer()
+	mock := desktopEvalServer(scenario)
 	cfg := map[string]any{
 		"default_provider": "mock",
 		"profiles": map[string]any{
@@ -68,22 +84,30 @@ func TestMain(m *testing.M) {
 				"api_key_env": "MOCK_MODEL_KEY", "max_tokens": 1024, "context_window": 128000,
 			},
 		},
-		"permissions": map[string]any{"mode": "auto", "allow": []string{}, "ask": []string{}, "deny": []string{}, "protected_paths": []string{}},
+		"permissions": map[string]any{"mode": "auto", "allow": []string{"publish_artifact"}, "ask": []string{"run_command(echo approved-ok)"}, "deny": []string{}, "protected_paths": []string{}},
 		"sandbox":     map[string]any{"mode": "workspace-write", "require": true},
 		"plugins":     map[string]any{"enabled": false},
+	}
+	if scenario == "setup" {
+		delete(cfg, "profiles")
+		delete(cfg, "default_provider")
+		check(os.Setenv("EVAL_MODEL_URL", mock.URL+"/v1"))
 	}
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	check(os.WriteFile(filepath.Join(cfgDir, "config.json"), raw, 0o600))
 
 	ws := filepath.Join(dir, "demo")
 	check(os.MkdirAll(filepath.Join(ws, "src"), 0o700))
-	check(os.WriteFile(filepath.Join(ws, "README.md"), []byte("# E2E workspace\n\nThis is the real desktop flow.\n"), 0o600))
-	check(os.WriteFile(filepath.Join(ws, "src", "main.go"), []byte("package main\n\nfunc main() { println(\"hello\") }\n"), 0o600))
-	check(os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("# Rules\nBe precise.\n"), 0o600))
-	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@example.invalid"}, {"config", "user.name", "E2E"}, {"add", "."}, {"commit", "-q", "-m", "initial"}} {
-		cmd := exec.Command("git", append([]string{"-C", ws}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			panic(string(out) + err.Error())
+	check(os.Setenv("EVAL_WORKSPACE", ws))
+	if scenario != "resume" {
+		check(os.WriteFile(filepath.Join(ws, "README.md"), []byte("# E2E workspace\n\nThis is the real desktop flow.\n"), 0o600))
+		check(os.WriteFile(filepath.Join(ws, "src", "main.go"), []byte("package main\n\nfunc main() { println(\"hello\") }\n"), 0o600))
+		check(os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("# Rules\nBe precise.\n"), 0o600))
+		for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@example.invalid"}, {"config", "user.name", "E2E"}, {"add", "."}, {"commit", "-q", "-m", "initial"}} {
+			cmd := exec.Command("git", append([]string{"-C", ws}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				panic(string(out) + err.Error())
+			}
 		}
 	}
 	store, err := workspace.Open(filepath.Join(dir, "app"))
@@ -91,11 +115,23 @@ func TestMain(m *testing.M) {
 	folder, err := store.Add(ws)
 	check(err)
 	check(store.SetTrusted(folder.Directory, true))
-	check(os.WriteFile(filepath.Join(dir, "app", "preferences.json"), []byte(`{"language":"en"}`), 0o600))
+	if scenario == "parallel" {
+		other := filepath.Join(dir, "普通 文件夹")
+		check(os.MkdirAll(other, 0700))
+		_, err := store.AddTrusted(other)
+		check(err)
+	}
+	opts := desktop.Options{Session: mygo.NewEphemeralSession()}
+	if scenario == "artifact" {
+		opts.SaveArtifactDialog = func(opts mygo.SaveDialogOptions) (string, error) {
+			return filepath.Join(dir, "saved-"+filepath.Base(opts.DefaultPath)), nil
+		}
+	}
+	check(os.WriteFile(filepath.Join(dir, "app", "preferences.json"), []byte(`{"language":"zh-CN"}`), 0o600))
 
-	main()
+	runDesktop(opts)
 	mock.Close()
-	if os.Getenv("MOTE_E2E_KEEP") != "1" {
+	if scenario != "resume" && os.Getenv("MOTE_E2E_KEEP") != "1" {
 		_ = os.RemoveAll(dir)
 	} else {
 		fmt.Println("kept", dir)
@@ -127,13 +163,12 @@ func TestDesktopE2E(t *testing.T) {
 	if os.Getenv("MYGO_E2E") != "1" {
 		t.Skip("requires desktop")
 	}
-	deadline := time.Now().Add(75 * time.Second)
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	var page *mygo.Page
 	wait := func(expr string, what string) {
 		t.Helper()
-		for time.Now().Before(deadline) {
+		for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; {
 			if page == nil {
 				if windows := mygo.Windows(); len(windows) > 0 {
 					page = windows[0].Page()
@@ -158,11 +193,18 @@ func TestDesktopE2E(t *testing.T) {
 	}
 	eval := func(js string) {
 		t.Helper()
+		if runtime.GOOS != "darwin" {
+			js = strings.ReplaceAll(js, "metaKey: true", "ctrlKey: true")
+		}
 		if _, err := page.EvalContext(ctx, js); err != nil {
 			t.Fatal(err)
 		}
 	}
+	outputDir := os.Getenv("DESKTOP_EVAL_OUTPUT")
 	screenshot := func(name string) {
+		if outputDir == "" {
+			return
+		}
 		t.Helper()
 		wins := mygo.Windows()
 		if len(wins) == 0 {
@@ -173,17 +215,34 @@ func TestDesktopE2E(t *testing.T) {
 			t.Logf("capture %s: %v", name, err)
 			return
 		}
-		_ = os.MkdirAll("/tmp/mote-qa", 0o755)
-		_ = os.WriteFile(filepath.Join("/tmp/mote-qa", "e2e-"+name+".png"), png, 0o644)
+		_ = os.MkdirAll(outputDir, 0o755)
+		_ = os.WriteFile(filepath.Join(outputDir, "e2e-"+name+".png"), png, 0o644)
 	}
 
+	t.Cleanup(func() {
+		if t.Failed() {
+			screenshot("failure-" + filepath.Base(os.Getenv("DESKTOP_EVAL_CASE")))
+		}
+	})
 	wait(`!!document.querySelector('.composer .composer-input')`, "composer")
-	// Start from clean persisted UI state (the WebView profile is shared between runs).
-	eval(`(() => { Object.keys(localStorage).filter(k => k.startsWith('mote.')).forEach(k => localStorage.removeItem(k)); location.reload(); })()`)
-	time.Sleep(500 * time.Millisecond)
-	wait(`!!document.querySelector('.composer .composer-input')`, "composer after clean reload")
 	wait(`document.body.innerText.includes("demo")`, "workspace name in sidebar")
 	wait(`!!document.querySelector('.draft-hero')`, "welcome draft hero")
+	if name := os.Getenv("DESKTOP_EVAL_CASE"); name != "" && name != "smoke" {
+		runDesktopCase(t, name, eval, wait)
+		if name == "interrupt" {
+			win := mygo.Windows()[0]
+			win.Close()
+			for until := time.Now().Add(3 * time.Second); win.IsVisible() && time.Now().Before(until); {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if win.IsVisible() {
+				t.Fatal("window did not hide")
+			}
+			win.Show()
+			wait(`!!document.querySelector(".composer-stop")`, "still running after window closed and reopened")
+		}
+		return
+	}
 	// macOS traffic lights (mygo --mygo-titlebar-* variables) must not overlap the workspace switcher.
 	wait(`(() => {
 		const s = getComputedStyle(document.documentElement);
@@ -217,7 +276,7 @@ func TestDesktopE2E(t *testing.T) {
 
 	// Approval/plan cards from the mock? Real runtime emits none for plain text.
 	// Wait for the watcher to become connected after the turn completes.
-	wait(`document.querySelector('.statusbar')?.innerText.includes("已连接")`, "watcher connected")
+	wait(`document.querySelector('.statusbar')?.dataset.connection === "connected"`, "watcher connected")
 	screenshot("chat")
 
 	// Open Changes panel and verify working tree view renders.
@@ -263,7 +322,4 @@ func TestDesktopE2E(t *testing.T) {
 	eval(`window.__beforeReload = true; location.reload()`)
 	wait(`!window.__beforeReload && document.querySelector('.chat-scroll')?.innerText.includes("all systems nominal")`, "restored transcript after reload")
 
-	_ = runtime.GOOS
 }
-
-var _ = fmt.Sprintf

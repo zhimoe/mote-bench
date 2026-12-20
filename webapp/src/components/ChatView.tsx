@@ -636,6 +636,7 @@ export function ChatView(props: ChatViewProps) {
 
   const composer = (
     <Composer
+      draftId={tabKey}
       dir={dir}
       sessionId={sessionId}
       busy={busy}
@@ -741,7 +742,11 @@ export function ChatView(props: ChatViewProps) {
   const needsTrust = Boolean(workspaceStatus?.projectConfig && !workspaceStatus?.trusted);
   const sessionTitle = session?.title || findSessionTitle([], sessionId);
   const isEmpty = timeline.length === 0 && pendingUsers.length === 0 && (rt.segments || []).length === 0 && !busy;
-  const queueItems = [...(rt.queue.steering || []), ...(rt.queue.followup || [])];
+  const queueItems = [...(rt.queue.steering || []), ...(rt.queue.followup || [])].map((item) => {
+    const { text, attachments } = splitAttachments(item.text);
+    const names = [...attachments, ...(item.images || [])].map((file) => file.name || "图片");
+    return { ...item, label: [text, ...names].filter(Boolean).join(" · ") };
+  });
 
   return (
     <div className="chat">
@@ -1040,8 +1045,8 @@ export function ChatView(props: ChatViewProps) {
                     <span className={cx("badge", item.kind === "steer" ? "badge-accent" : "badge-blue")}>
                       {item.kind === "steer" ? "插话" : "后续消息"}
                     </span>
-                    <span className="queue-text truncate" title={item.text}>
-                      {item.text}
+                    <span className="queue-text truncate" title={item.label}>
+                      {item.label}
                     </span>
                     <button
                       type="button"

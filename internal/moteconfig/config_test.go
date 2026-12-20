@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -279,5 +280,35 @@ func TestAllowPrivateNetDefaultAndMigration(t *testing.T) {
 		if err != nil || got.AllowPrivateNet {
 			t.Fatalf("lost opt-out on reopen: %+v %v", got, err)
 		}
+	}
+}
+
+func TestDesktopProviderFailures(t *testing.T) {
+	s := newTestStore(t)
+	for _, status := range []int{401, 429, 500, 0} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if status == 0 {
+					time.Sleep(250 * time.Millisecond)
+					return
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":{"message":"eval failure"}}`))
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			req := ProviderInput{ID: "eval", Kind: "openai", Model: "mock", APIKey: "eval", BaseURL: srv.URL}
+			got := s.TestProvider(ctx, req)
+			if got.OK || got.Status != status || got.Message == "" {
+				t.Fatalf("unexpected failure result %+v", got)
+			}
+			if status == 0 && ctx.Err() != context.DeadlineExceeded {
+				t.Fatal("expected timeout")
+			}
+			if status != 0 && got.Message != "eval failure" {
+				t.Fatal(got.Message)
+			}
+		})
 	}
 }

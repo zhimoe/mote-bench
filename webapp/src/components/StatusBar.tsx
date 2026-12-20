@@ -38,7 +38,7 @@ export function StatusBar({
   const connLabel =
     conn === "connecting" ? "正在连接…" : conn === "reconnecting" ? "正在重新连接…" : conn === "error" ? "已离线" : "";
   return (
-    <footer className="statusbar">
+    <footer className="statusbar" data-connection={conn}>
       <div className="statusbar-left">
         <button
           type="button"

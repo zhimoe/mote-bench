@@ -115,6 +115,8 @@ export interface DesktopApi {
   PickUpload(dir: string, id: string): Promise<T.Artifact>;
   UploadFile(dir: string, id: string, name: string, dataBase64: string): Promise<T.Artifact>;
   UploadAttachment(dir: string, id: string, path: string): Promise<T.Artifact>;
+  WorkspaceAttachment(dir: string, path: string): Promise<T.PickedAttachment>;
+  WorkspaceAttachmentPreview(dir: string, path: string): Promise<T.ArtifactPreview>;
   ArtifactPreview(dir: string, id: string, artifactId: string): Promise<T.ArtifactPreview>;
   SaveArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
   PickImages(dir: string): Promise<T.ImageAttachment[]>;

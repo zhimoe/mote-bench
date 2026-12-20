@@ -148,7 +148,7 @@ function isReadOnlyUploadError(e: unknown): boolean {
 
 /**
  * Uploads picked attachments into the session workspace, falling back to a
- * plain path reference when the session is read-only (e.g. plan mode).
+ * validated workspace-relative reference when the session is read-only.
  */
 export async function uploadPickedAttachments(
   dir: string,
@@ -159,24 +159,24 @@ export async function uploadPickedAttachments(
   const metas: AttachmentMeta[] = [];
   for (const file of files) {
     const base = { name: file.name, mime: file.mimeType || "application/octet-stream", size: file.size };
-    const fallback = (): AttachmentMeta => ({ ...base, path: file.path || file.name });
-    if (opts?.skipUpload || !file.path) {
-      metas.push(fallback());
+    const path = file.path;
+    if (!path) throw new Error(file.name + " 缺少文件路径，请重新选择");
+    const reference = async () => {
+      const ref = await call("WorkspaceAttachment", dir, path);
+      if (!ref.path) throw new Error("无法引用工作区文件");
+      metas.push({ ...base, path: ref.path, size: ref.size });
+    };
+    if (opts?.skipUpload) {
+      await reference();
       continue;
     }
     try {
-      const artifact: Artifact = await call("UploadAttachment", dir, sessionId, file.path);
-      if (artifact && artifact.path) {
-        metas.push({ ...base, path: artifact.path, id: artifact.id });
-      } else {
-        metas.push(fallback());
-      }
+      const artifact: Artifact = await call("UploadAttachment", dir, sessionId, path);
+      if (!artifact?.path || !artifact.id) throw new Error(file.name + " 上传失败，请重试");
+      metas.push({ ...base, path: artifact.path, size: artifact.size, id: artifact.id });
     } catch (e) {
-      if (isReadOnlyUploadError(e)) {
-        metas.push(fallback());
-      } else {
-        throw e;
-      }
+      if (!isReadOnlyUploadError(e)) throw e;
+      await reference();
     }
   }
   return metas;

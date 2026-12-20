@@ -67,11 +67,13 @@ export function MessageAttachments({
   if (!items.length) return null;
 
   const openPreview = async (item: AttachmentMeta) => {
-    if (!item.id || !sessionId) return;
+    if (!sessionId) return;
     setActive(item);
     setPreview({ loading: true, error: null, data: null });
     try {
-      const data = await call("ArtifactPreview", dir, sessionId, item.id);
+      const data = item.id
+        ? await call("ArtifactPreview", dir, sessionId, item.id)
+        : await call("WorkspaceAttachmentPreview", dir, item.path);
       setPreview({ loading: false, error: null, data });
     } catch (e) {
       setPreview({ loading: false, error: errorText(e), data: null });
@@ -89,7 +91,7 @@ export function MessageAttachments({
         {items.map((item, i) => {
           const pdf = isPdfAttachment(item);
           const label = attachmentLabel(item);
-          const canPreview = Boolean(item.id && sessionId);
+          const canPreview = Boolean((item.id || item.path) && sessionId);
           const title = `${item.name}${item.path ? ` · ${item.path}` : ""}${canPreview ? " — 点击预览" : ""}`;
           const body = (
             <>
@@ -97,7 +99,7 @@ export function MessageAttachments({
               <span className="msg-file-body">
                 <span className="msg-file-name truncate">{item.name}</span>
                 <span className="msg-file-meta">
-                  {label} · {formatBytes(item.size)}
+                  {label} · {formatBytes(item.size)}{!item.id && " · 引用原文件"}
                 </span>
               </span>
               {canPreview && <Eye size={13} className="msg-file-eye" aria-hidden="true" />}

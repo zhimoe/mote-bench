@@ -3,7 +3,7 @@
   "slug": "mote-bench",
   "identifier": "dev.zhimoe.mote-bench",
   "version": "1.0.0",
-  "icon": "brand/icon.png",
+  "icon": "brand/public/icons/mote-app.png",
   "out": "dist",
   "resources": [
     "licenses"

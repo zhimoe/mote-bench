@@ -21,6 +21,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { draftAttachments } from "../lib/draftAttachments";
 import { call } from "../bridge";
 import { attachmentLabel, isPdfAttachment } from "../lib/attachments";
 import { cx, formatBytes, formatCost, formatNumber } from "../lib/format";
@@ -38,6 +39,7 @@ import { toastError } from "./ui";
 
 export interface ComposerProps {
   dir: string;
+  draftId?: string;
   sessionId: string; // "" for a draft / new task
   busy: boolean;
   stopping?: boolean;
@@ -175,7 +177,7 @@ export function Composer(props: ComposerProps) {
     onOpenProviders,
   } = props;
 
-  const draftKey = `mote.draft.${dir}::${sessionId || "new"}`;
+  const draftKey = `mote.draft.${dir}::${sessionId || props.draftId || "new"}`;
   const [text, setText] = useState(() => {
     try {
       return localStorage.getItem(draftKey) || "";
@@ -199,23 +201,29 @@ export function Composer(props: ComposerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const filesCache = useRef<{ dir: string; files: string[]; at: number } | null>(null);
   const composingRef = useRef(false);
-  const prevKey = useRef(draftKey);
-
-  // Reload draft when switching session/workspace.
+  // The parent keys each composer by tab/workspace, including the welcome page.
+  const lastPrefill = useRef(prefillNonce);
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (prevKey.current === draftKey) return;
-    prevKey.current = draftKey;
-    try {
-      setText(localStorage.getItem(draftKey) || "");
-    } catch {
-      setText("");
-    }
-    setImages([]);
-    setFiles([]);
-    setMention(null);
-    setOpenMenu(null);
-    setContextOpen(false);
+    let active = true;
+    draftAttachments(draftKey).then((saved) => {
+      if (!active || !saved) return;
+      setImages((current) => [...saved.images, ...current].slice(0, 4));
+      setFiles((current) => [...saved.files, ...current].slice(0, 6));
+    }).catch(() => toastError("无法恢复草稿附件")).finally(() => {
+      if (active) setRestored(true);
+    });
+    return () => { active = false; };
   }, [draftKey]);
+
+  useEffect(() => {
+    if (restored) void draftAttachments(draftKey, { images, files }).catch(() => toastError("无法保存草稿附件"));
+  }, [draftKey, restored, images, files]);
+
+  const hasAttachments = images.length + files.length > 0;
+  useEffect(() => {
+    if (hasAttachments || !busy) setQueueMode("queue");
+  }, [busy, hasAttachments]);
 
   // Inject text coming from panel actions (diff comments, editor selections).
   useEffect(() => {
@@ -241,12 +249,13 @@ export function Composer(props: ComposerProps) {
       if (text) localStorage.setItem(draftKey, text);
       else localStorage.removeItem(draftKey);
     } catch {
-      /* ignore */
+      toastError("草稿未能保存到本机，请在离开前复制内容");
     }
   }, [text, draftKey]);
 
   useEffect(() => {
-    if (prefill !== undefined && prefillNonce !== undefined) {
+    if (prefill !== undefined && prefillNonce !== lastPrefill.current) {
+      lastPrefill.current = prefillNonce;
       setText(prefill);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
@@ -256,8 +265,7 @@ export function Composer(props: ComposerProps) {
         }
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefillNonce]);
+  }, [prefill, prefillNonce]);
 
   // Load branch list for draft worktree selection.
   useEffect(() => {
@@ -556,28 +564,25 @@ export function Composer(props: ComposerProps) {
   };
 
   const submit = async () => {
-    if (sending) return;
+    if (sending || !restored) return;
     const trimmed = text.trim();
     if (!trimmed && images.length === 0 && files.length === 0) return;
-    if (busy && queueMode === "steer" && !trimmed && files.length === 0) return;
-    if (!trimmed && images.length > 0 && busy && queueMode === "steer") {
-      toastError("插话仅支持文本");
-      return;
-    }
     const body = trimmed || (files.length ? "请查看附件。" : images.length ? "请检查附件中的图片。" : "");
     const payload: PromptRequest = {
       text: body,
       images: images.length ? images : undefined,
       files: files.length ? files : undefined,
-      queueMode: busy ? (queueMode === "steer" ? "steer" : "enqueue") : undefined,
+      queueMode: busy ? (queueMode === "steer" && !hasAttachments ? "steer" : "enqueue") : undefined,
     };
     setSending(true);
     try {
       const result = await onSend(payload);
       if (result === false) return;
       setText("");
-      setImages([]);
-      setFiles([]);
+      setImages((current) => current.filter((image) => !images.includes(image)));
+      setFiles((current) => current.filter((file) => !files.includes(file)));
+      // Creating a session unmounts the draft composer before onSend resolves.
+      void draftAttachments(draftKey, { images: [], files: [] }).catch(() => toastError("无法清除草稿附件"));
       setMention(null);
       try {
         localStorage.removeItem(draftKey);
@@ -683,6 +688,7 @@ export function Composer(props: ComposerProps) {
 
       <textarea
         ref={textareaRef}
+        readOnly={sending}
         className="composer-input"
         value={text}
         rows={1}
@@ -1093,6 +1099,8 @@ export function Composer(props: ComposerProps) {
                 <button
                   type="button"
                   role="tab"
+                  disabled={hasAttachments}
+                  title={hasAttachments ? "插话仅支持文字，附件将排队发送" : undefined}
                   aria-selected={queueMode === "steer"}
                   className={cx("composer-queue-opt", queueMode === "steer" && "active")}
                   onClick={() => setQueueMode("steer")}
@@ -1117,7 +1125,7 @@ export function Composer(props: ComposerProps) {
             className="composer-send"
             title={busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
             aria-label="发送"
-            disabled={sending || (!text.trim() && images.length === 0 && files.length === 0) || (busy && queueMode === "steer" && !text.trim() && files.length === 0)}
+            disabled={!restored || sending || (!text.trim() && !hasAttachments)}
             onClick={() => void submit()}
           >
             {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ArrowUp size={17} strokeWidth={2.4} />}

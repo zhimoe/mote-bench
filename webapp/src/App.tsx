@@ -232,9 +232,7 @@ export default function App() {
   const historySeqRef = useRef<Record<string, number>>({});
 
   const [statusByKey, setStatusByKey] = useState<Record<string, SessionStatusKind>>({});
-  const [draftConfigs, setDraftConfigs] = useState<Record<string, DraftConfig>>({});
-  const draftConfigsRef = useRef(draftConfigs);
-  draftConfigsRef.current = draftConfigs;
+  const [draftConfigs, setDraftConfigs, draftConfigsRef] = usePersisted<Record<string, DraftConfig>>("mote.draftConfigs", {});
 
   const catalogReq = useRef(0);
   const sessionsReqMap = useRef<Record<string, number>>({});
@@ -632,14 +630,14 @@ export default function App() {
       const mode = req.queueMode === "steer" ? "steer" : "enqueue";
       const text = req.text.trim();
       const picked = req.files || [];
-      if (mode === "steer" && !text && picked.length === 0) {
+      if (mode === "steer" && (!text || picked.length || req.images?.length)) {
         toastError("插话仅支持文本");
         return false;
       }
       let attachments: AttachmentMeta[] = [];
       if (picked.length) {
         try {
-          attachments = await uploadPickedAttachments(dir, id, picked);
+          attachments = await uploadPickedAttachments(dir, id, picked, { skipUpload: (rt?.mode || tab.meta?.permission_mode) === "plan" });
         } catch (e) {
           toastError(describeError(e));
           return false;
@@ -711,9 +709,7 @@ export default function App() {
     async (baseDir: string, req: PromptRequest, opts?: DraftConfig): Promise<boolean> => {
       const rawText = req.text.trim();
       const picked = req.files || [];
-      const draftTab =
-        tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, baseDir)) ||
-        tabsRef.current.find((t) => t.draft && sameDir(t.directory, baseDir));
+      const draftTab = tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, baseDir));
       let dir = baseDir;
       if (opts?.env === "worktree") {
         try {
@@ -734,8 +730,11 @@ export default function App() {
       }
       let attachments: AttachmentMeta[] = [];
       if (picked.length) {
-        const readOnly = opts?.mode === "plan" || session.permission_mode === "plan";
+        const readOnly = (opts?.mode || session.permission_mode) === "plan";
         try {
+          if (opts?.mode && opts.mode !== session.permission_mode) {
+            await call("SetMode", dir, session.id, opts.mode);
+          }
           attachments = await uploadPickedAttachments(dir, session.id, picked, { skipUpload: readOnly });
         } catch (e) {
           toastError(describeError(e));
@@ -745,6 +744,21 @@ export default function App() {
       }
       const baseText = rawText || (picked.length ? "请查看附件。" : req.images?.length ? "请检查附件中的图片。" : "");
       const payloadText = composePromptWithAttachments(baseText, attachments);
+      // Keep the draft mounted until the runtime accepts the first message.
+      try {
+        await call("Prompt", dir, session.id, {
+          text: payloadText,
+          images: req.images,
+          queueMode: "enqueue",
+          model: opts?.model || undefined,
+          mode: opts?.mode || undefined,
+          effort: opts?.effort || undefined,
+        });
+      } catch (e) {
+        toastError(describeError(e));
+        void fetchSessions(dir, { silent: true });
+        return false;
+      }
       const optimistic = messageFromPrompt(session.id, payloadText, req.images);
       const oldKey = draftTab?.key || "";
       const newTab: OpenTab = { key: session.id, directory: dir, sessionId: session.id, draft: false, meta: session, title: session.title };
@@ -757,9 +771,7 @@ export default function App() {
         setDraftConfigs((prev) => {
           if (!(oldKey in prev)) return prev;
           const n = { ...prev };
-          const cfg = n[oldKey];
           delete n[oldKey];
-          if (cfg) n[session.id] = cfg;
           return n;
         });
         updateRuntimes((p) => {
@@ -785,28 +797,9 @@ export default function App() {
       };
       updateRuntimes((p) => ({ ...p, [session.id]: init }));
       setSessionsByDir((prev) => ({ ...prev, [dir]: [session, ...(prev[dir] || []).filter((s) => s.id !== session.id)] }));
-      try {
-        await call("Prompt", dir, session.id, {
-          text: payloadText,
-          images: req.images,
-          queueMode: "enqueue",
-          model: opts?.model || undefined,
-          mode: opts?.mode || undefined,
-          effort: opts?.effort || undefined,
-        });
-        void fetchSessions(dir, { silent: true });
-        await loadRuntime(dir, session.id, session.id, { optimistic, keepExisting: true });
-        return true;
-      } catch (e) {
-        updateRuntimes((p) => {
-          const c = p[session.id];
-          if (!c) return p;
-          return { ...p, [session.id]: { ...c, busy: false, startedAt: undefined, pendingUser: [], loaded: true, loading: false } };
-        });
-        toastError(describeError(e));
-        void fetchSessions(dir, { silent: true });
-        return false;
-      }
+      void fetchSessions(dir, { silent: true });
+      await loadRuntime(dir, session.id, session.id, { optimistic, keepExisting: true });
+      return true;
     },
     [fetchSessions, fetchWorkspaces, loadRuntime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
   );
@@ -832,7 +825,8 @@ export default function App() {
     async (req: PromptRequest): Promise<boolean> => {
       const dir = activeDirRef.current;
       if (!dir) return false;
-      const cfg = draftConfigsRef.current["welcome"] || {};
+      const cfgKey = `welcome:${dir}`;
+      const cfg = draftConfigsRef.current[cfgKey] || {};
       const ok = await createAndSend(
         dir,
         { text: req.text, images: req.images, files: req.files, queueMode: "enqueue" },
@@ -840,9 +834,9 @@ export default function App() {
       );
       if (ok) {
         setDraftConfigs((p) => {
-          if (!("welcome" in p)) return p;
+          if (!(cfgKey in p)) return p;
           const n = { ...p };
-          delete n.welcome;
+          delete n[cfgKey];
           return n;
         });
       }
@@ -881,7 +875,7 @@ export default function App() {
   const selectModel = useCallback(
     async (provider: string, model: string) => {
       const tab = activeTabForConfig();
-      const cfgKey = tab?.key || "welcome";
+      const cfgKey = tab?.key || `welcome:${activeDirRef.current}`;
       if (!tab || tab.draft) {
         setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), model: { provider, id: model } } }));
         void fetchCatalog(activeDirRef.current, "");
@@ -905,7 +899,7 @@ export default function App() {
   const selectEffort = useCallback(
     async (level: string) => {
       const tab = activeTabForConfig();
-      const cfgKey = tab?.key || "welcome";
+      const cfgKey = tab?.key || `welcome:${activeDirRef.current}`;
       if (!tab || tab.draft) {
         setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), effort: level } }));
         return;
@@ -928,7 +922,7 @@ export default function App() {
   const selectMode = useCallback(
     async (mode: string) => {
       const tab = activeTabForConfig();
-      const cfgKey = tab?.key || "welcome";
+      const cfgKey = tab?.key || `welcome:${activeDirRef.current}`;
       if (!tab || tab.draft) {
         setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), mode } }));
         return;
@@ -955,7 +949,7 @@ export default function App() {
   const selectDraftEnv = useCallback(
     (env: "local" | "worktree", baseBranch?: string) => {
       const tab = activeTabForConfig();
-      const cfgKey = tab?.key || "welcome";
+      const cfgKey = tab?.key || `welcome:${activeDirRef.current}`;
       setDraftConfigs((p) => ({
         ...p,
         [cfgKey]: { ...(p[cfgKey] || {}), env, baseBranch: baseBranch ?? (env === "worktree" ? p[cfgKey]?.baseBranch : undefined) },
@@ -967,7 +961,7 @@ export default function App() {
   const selectDraftBaseBranch = useCallback(
     (baseBranch: string) => {
       const tab = activeTabForConfig();
-      const cfgKey = tab?.key || "welcome";
+      const cfgKey = tab?.key || `welcome:${activeDirRef.current}`;
       setDraftConfigs((p) => ({ ...p, [cfgKey]: { ...(p[cfgKey] || {}), baseBranch } }));
     },
     [activeTabForConfig],
@@ -1319,7 +1313,7 @@ export default function App() {
       const dirSet = new Set(infos.map((i) => i.directory));
 
       // Restore session tabs whose workspace and session still exist.
-      const savedTabs = tabsRef.current.filter((t) => t.sessionId && !t.draft && dirSet.has(t.directory));
+      const savedTabs = tabsRef.current.filter((t) => dirSet.has(t.directory) && (t.sessionId || t.draft));
       const dirsToLoad = Array.from(new Set([...savedTabs.map((t) => t.directory), activeDirRef.current].filter((d) => d && dirSet.has(d))));
       let restoredSessions: Record<string, Session[]> = {};
       for (const d of dirsToLoad) {
@@ -1327,8 +1321,8 @@ export default function App() {
         restoredSessions[d] = list;
       }
       const validTabs = savedTabs
-        .filter((t) => (restoredSessions[t.directory] || []).some((s) => s.id === t.sessionId))
-        .map((t) => ({ ...t, key: t.sessionId, draft: false }));
+        .filter((t) => t.draft || (restoredSessions[t.directory] || []).some((s) => s.id === t.sessionId))
+        .map((t) => t.draft ? t : { ...t, key: t.sessionId, draft: false });
       setTabs(validTabs);
       const savedActive = activeKeyRef.current;
       const activeTab = validTabs.find((t) => t.key === savedActive) || null;
@@ -1345,6 +1339,7 @@ export default function App() {
         void fetchCommands(chosenDir);
       }
       for (const tab of validTabs) {
+        if (tab.draft) continue;
         void loadRuntime(tab.directory, tab.sessionId, tab.key);
       }
     })();
@@ -1394,7 +1389,7 @@ export default function App() {
   const activeSession: Session | null = activeTab?.sessionId
     ? (sessionsByDir[sessionDir] || []).find((s) => s.id === activeTab.sessionId) || activeTab.meta || null
     : null;
-  const composerKey = activeTab?.key || "welcome";
+  const composerKey = activeTab?.key || `welcome:${activeDir}`;
   const draftCfg = draftConfigs[composerKey] || {};
   const isDraftComposer = !activeTab || activeTab.draft;
 
@@ -1829,6 +1824,7 @@ export default function App() {
                       />
                       <div className="draft-composer">
                         <Composer
+                          key={activeDir}
                           dir={activeDir}
                           sessionId=""
                           busy={false}

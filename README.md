@@ -14,7 +14,7 @@
 - **计划看板**：`update_plan` 实时步骤进度条 + 可展开清单。
 - **精细控制**：模型选择、推理强度（effort）、权限模式（Auto / Plan / YOLO）随会话保存；草稿会话也可预设。
 - **会话管理**：重命名、搜索（标题 + 全文消息）、克隆/分叉（含从任意消息分叉）、压缩上下文、从消息回退文件（先预览影响文件）、导出 Markdown / JSON、Token 与费用统计、子代理（Agents）报告与 Steering。
-- **图片与文件附件**：图片支持原生选择器、拖放与剪贴板粘贴（最多 4 张，8 MiB 内）；txt / md / csv / 代码 / PDF 等文件（最多 6 个，单文件 8 MiB 内）会先上传到会话工作区 `mote-upload-*` 并登记为输入产物，对话中仅显示附件卡片与路径清单，不内联文件正文；点击卡片可预览文本或内置查看 PDF。
+- **图片与文件附件**：图片支持原生选择器、拖放与剪贴板粘贴（最多 4 张，8 MiB 内）；txt / md / csv / 代码 / PDF 等文件（最多 6 个，单文件 8 MiB 内）会先上传到会话工作区 `mote-upload-*` 并登记为输入产物，对话中仅显示附件卡片与路径清单，不内联文件正文；点击卡片可预览文本或内置查看 PDF。规划模式直接引用当前工作区内的原文件，预览显示文件的最新内容。外部文件需要先放入工作区或切换到可写模式。
 
 ### 工作区与代码
 - **Git 中心**：工作区变更列表、分支切换/新建、提交历史、统一 Diff 查看、逐文件 Stage/Unstage、逐 Hunk Stage/Discard、Revert、Commit staged / Commit all、通过 `gh` 创建 PR；无 Git 项目自动回退到 Mote 会话快照 Diff。
@@ -75,8 +75,9 @@
 # 1. 打包内置 Mote runtime（从 ../mote 读取二进制）
 ./scripts/package-runtime.sh --os darwin --arch arm64
 
-# 2. 构建前端（输出到 web/，通过 go:embed 打入应用）
-cd webapp && npm install && npm run build && cd ..
+# 2. 构建前端（输出到 webapp/dist/app/，通过 go:embed 打入应用）
+npm ci --prefix webapp
+npm run build --prefix webapp
 
 # 3. 开发运行（可直接使用 ../mote/bin/mote 或内置 runtime）
 MOTE_BENCH_MOTE=/abs/path/to/mote/bin/mote go run .
@@ -124,41 +125,53 @@ Mote 配置目录：`~/.config/mote`（遵循 `MOTE_CONFIG_DIR`），数据目�
 
 ## 测试与校验
 
+运行 `python3 desktop-eval/run.py` 可自动构建 WebView 资源并验证桌面与宿主场景。依赖、单项复测、覆盖范围和报告说明见 [desktop-eval](desktop-eval/README.md)。
+
 ```sh
 # Go 单元测试 + 真实 Mote 集成测试（使用 ../mote/bin/mote 或 MOTE_BENCH_MOTE）
 go test ./... -count=1
 
 # 前端类型检查与构建
-cd webapp && npx tsc --noEmit && npm run build && cd ..
+npm run build --prefix webapp
+node --test webapp/tests/*.mjs
 
 # 真机桌面 E2E（打开真实 MyGo 窗口 + 内置/外部 Mote + Mock 模型端点）
 MYGO_E2E=1 go test -run '^TestDesktopE2E$' -count=1 -v .
 MYGO_E2E=1 MOTE_E2E_BUNDLED=1 go test -run '^TestDesktopE2E$' -count=1 -v .   # 验证内置 runtime 解压与运行
 
 # 浏览器 Demo（无 MyGo 时自动启用内存 Mock 宿主，便于 UI 开发与截图）
-cd webapp && npm run dev
+npm run dev --prefix webapp
 ```
 
 真实桌面 E2E 覆盖：欢迎页输入 → 创建会话并调用真实 `mote serve` → Mock 模型流式回复 → 侧栏会话与连接状态 → Changes 面板 → Files 面板打开 README 进入 CodeMirror → Settings（Providers / Rules）→ 页面重载后从磁盘恢复会话。
 
 ## 目录结构
 
-```
+```text
 .
-├── main.go / desktop.go / sessions.go     # MyGo 窗口、Desktop IPC 与会话/事件桥
-├── library.go                             # Providers/Settings/MCP/Skills/Rules/命令
-├── browser.go / diagnostics.go            # 浏览器检测与诊断
-├── preferences.go / schedule*.go / ...    # 偏好、自动化桥、检查点、审计、托盘
+├── main.go                # 嵌入前端并启动桌面应用
+├── desktop_*_test.go      # 原生窗口验收入口与场景
 ├── internal/
-│   ├── mote/        # Mote HTTP/SSE 客户端、进程管理、runtime 解压
-│   ├── moteconfig/  # 与 mote CLI 共享的 config.json / credentials.json 管理
-│   ├── git/ workspace/ checkpoint/ terminal/ scheduler/ audit/ search/ ...
-├── webapp/          # React + TypeScript + Vite 前端源码
-├── web/             # 构建产物（go:embed）
-├── resources/       # 内置 Mote runtime、agent-browser、内置 skills
-├── brand/           # 应用图标（PNG / ICNS）
-└── scripts/         # 打包与构建脚本
+│   ├── desktop/           # MyGo 窗口、IPC、会话、附件、产物与宿主测试
+│   ├── mote/              # HTTP/SSE 客户端、进程管理与运行时解压
+│   ├── moteconfig/        # 与 CLI 共享的配置与凭据
+│   ├── testutil/          # 桌面与宿主测试共用的模拟模型
+│   └── …                  # Git、工作区、检查点、终端、调度等
+├── webapp/
+│   ├── src/               # React 与 TypeScript 源码
+│   ├── tests/             # 前端回归测试
+│   └── dist/app/          # Vite 生成，Git 忽略
+├── desktop-eval/          # 验收运行器、夹具与本地报告
+├── brand/                 # 图标源文件、macOS 图标及共享静态资源
+├── resources/             # 内置技能和各平台运行时、工具
+├── scripts/               # 构建、打包、文档导出
+├── docs/                  # 使用指南与图片
+└── licenses/              # 第三方许可
 ```
+
+前端只维护 `webapp/src/` 和 `webapp/index.html`。应用、网页和托盘共用 `brand/public/icons/mote-app.png`。Vite 将静态资源和编译结果写入 `webapp/dist/app/`，Go 在编译时嵌入这个目录。根目录的 `dist/` 单独存放各平台安装包。
+
+首次启动桌面应用前需要构建前端。修改界面后，重新执行 `npm run build --prefix webapp` 和 `go run .`。两端的打包脚本和完整桌面验收会自行构建前端。只跑 `go test ./...` 可以跳过前端构建，保留 `webapp/dist/.gitignore` 即可。
 
 ## 安全说明
 
