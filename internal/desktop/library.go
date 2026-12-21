@@ -3,6 +3,7 @@ package desktop
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1375,54 +1376,136 @@ func skillDirRoots() []string {
 
 var _ = fmt.Sprintf
 
-// InstallBundledSkills seeds the user's Mote skill library with the skills
-// shipped in the app's resources the first time the app runs. Later edits or
-// deletions by the user are preserved (the marker prevents re-seeding).
+// v2 had a single marker, so missing legacy names are intentional deletions.
+// Only migrate a legacy document when it matches a known shipped version.
+var bundledV2 = map[string][]string{
+	"browser-sop-creator": {"5931fbbf323849b3d36a8510c721a7031f0ce7a6f1296022d0408633a7b241ea", "062cdc9264d44d984b54b267a45c2b20d8ff5c6b5261d0aef33b34e47ca7ff99"},
+	"code-review":         {"88321fcd1143a9ad94d07c90124ee41e9fe33b1f7e6a2f635801e51ff5fb1757"},
+	"commit-and-pr":       {"ef9d7fe5c273dba49c2b66345a355d47b3e8c7375e9fb9e5cf50e45479fff5c6"},
+	"data-analysis":       {"599c30bdad8aef7034f59b5589a4980735cc5f767d8bb1045cd4b075918f301d"},
+	"project-init":        {"33ad74077306715412112ab6a28e9927ae395d8b31209a8c113a21eae9393d28"},
+	"scheduled-tasks":     {"977ce545a1885da04a7b1b8196d098b9940a33b9979b6cb975b70e63abafe04a"},
+	"skill-creator":       {"254f4b26f1b85de3c8f539cff65c70881a161a93b3f71b6240c2a901d3897e4b"},
+	"systematic-debug":    {"325329675f0dc74c4d319cf1db11b2100007935844c08108a6247bec9bdf8d26"},
+	"web-ui-verify":       {"cc38a335ef747f144064e13480cff8e7220dccd5cf3f393b991b68f73d199af1", "093f6a0e7eaf262715149bb8c26a3add9906576b823e2d3c496a808e164af66d"},
+}
+
+func skillDigest(data []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(data), "\r\n", "\n"))))
+}
+
+// InstallBundledSkills tracks the last installed SKILL.md for each name.
+// New skills are copied as a directory. Upgrades touch only unmodified guides,
+// leaving user resources, disabled settings and deleted skills alone.
 func (d *Desktop) InstallBundledSkills(resources string) error {
 	if resources == "" || d.dataDir == "" {
 		return nil
 	}
-	marker := filepath.Join(d.dataDir, ".bundled-skills-v2")
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	}
-	var roots []string
-	for _, dir := range []string{
-		filepath.Join(resources, runtime.GOOS+"-"+runtime.GOARCH, "skills"),
-		filepath.Join(resources, "skills"),
-	} {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			roots = append(roots, dir)
+	manifest := filepath.Join(d.dataDir, ".bundled-skills-v3.json")
+	installed := map[string]string{}
+	raw, err := os.ReadFile(manifest)
+	if err == nil {
+		if err := json.Unmarshal(raw, &installed); err != nil || installed == nil {
+			return errors.New("invalid bundled skills manifest")
 		}
-	}
-	destRoot := filepath.Join(moteconfig.ConfigDir(), "skills")
-	if err := os.MkdirAll(destRoot, 0o700); err != nil {
+	} else if !os.IsNotExist(err) {
+		return err
+	} else if _, err := os.Stat(filepath.Join(d.dataDir, ".bundled-skills-v2")); err == nil {
+		for name := range bundledV2 {
+			installed[name] = "legacy"
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	for _, root := range roots {
+	destRoot := filepath.Join(moteconfig.ConfigDir(), "skills")
+	seen := map[string]bool{}
+	for _, root := range []string{filepath.Join(resources, runtime.GOOS+"-"+runtime.GOARCH, "skills"), filepath.Join(resources, "skills")} {
 		entries, err := os.ReadDir(root)
-		if err != nil {
+		if os.IsNotExist(err) {
 			continue
 		}
+		if err != nil {
+			return err
+		}
 		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
 			name := entry.Name()
+			if !entry.IsDir() || seen[name] || !skillNamePattern.MatchString(name) {
+				continue
+			}
 			src := filepath.Join(root, name)
-			if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil {
+			guide, err := os.ReadFile(filepath.Join(src, "SKILL.md"))
+			if os.IsNotExist(err) {
 				continue
 			}
-			dest := filepath.Join(destRoot, name)
-			if _, err := os.Stat(dest); err == nil {
-				continue
-			}
-			if err := copyDir(src, dest); err != nil {
+			if err != nil {
 				return err
 			}
+			seen[name] = true
+			dest := filepath.Join(destRoot, name)
+			old, known := installed[name]
+			next := skillDigest(guide)
+			if old == next {
+				continue
+			}
+			info, err := os.Lstat(dest)
+			if os.IsNotExist(err) {
+				if known {
+					continue
+				}
+				if err := copyDir(src, dest); err != nil {
+					return err
+				}
+				installed[name] = next
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() {
+				continue
+			}
+			file := filepath.Join(dest, "SKILL.md")
+			info, err = os.Lstat(file)
+			if os.IsNotExist(err) {
+				installed[name] = "user"
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			current, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			digest := skillDigest(current)
+			if digest == next {
+				installed[name] = next
+				continue
+			}
+			if old != digest && !(old == "legacy" && slices.Contains(bundledV2[name], digest)) {
+				installed[name] = "user"
+				continue
+			}
+			if err := writeFileAtomic(file, guide, 0600); err != nil {
+				return err
+			}
+			installed[name] = next
 		}
 	}
-	return os.WriteFile(marker, []byte("1\n"), 0o600)
+	if len(seen) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(installed)
+	if err != nil {
+		return err
+	}
+	if string(data) == string(raw) {
+		return nil
+	}
+	return writeFileAtomic(manifest, data, 0600)
 }
 
 func copyDir(src, dest string) error {

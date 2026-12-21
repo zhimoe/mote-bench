@@ -9,6 +9,10 @@ MoteBench runs cron-scheduled prompts in the desktop host. While the app is
 running it exposes a small loopback HTTP API to your shell. Always manage
 schedules through this API; never edit `schedules.json` or app data files.
 
+## Browser workflows
+
+For an explicitly requested recurring browser SOP, schedule its reviewed skill name or the complete verified semantic steps, approved site and non-secret inputs. Include the expected result, failure reporting and closing the task label. Use a fresh session. Do not schedule raw flow captures, cookies, transient element refs or direct request replay. Stop and report when login or approval is required. Never use recording consent as authorization to schedule or submit.
+
 ## Connection
 
 1. If `DESK_SCHEDULER_URL` and `DESK_SCHEDULER_TOKEN` are already set in your

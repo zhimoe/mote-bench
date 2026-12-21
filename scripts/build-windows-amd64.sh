@@ -2,11 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# Cross-compile the bundled Mote runtime for Windows when no prebuilt binary
-# exists yet and the sibling ../mote checkout is available.
-if [ -z "${MOTE_BIN:-}" ] && [ ! -f ../mote/dist/mote-windows-amd64.exe ] && [ -f ../mote/go.mod ]; then
+# Prefer the current sibling source over stale bin/mote.exe or dist files.
+if [ -z "${MOTE_BIN:-}" ] && [ -f ../mote/go.mod ]; then
   (cd ../mote && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
     go build -trimpath -ldflags "-s -w" -o dist/mote-windows-amd64.exe ./cmd/mote)
+  export MOTE_BIN="../mote/dist/mote-windows-amd64.exe"
 fi
 
 ./scripts/package-runtime.sh --os windows --arch amd64

@@ -34,6 +34,7 @@
 - **MCP Servers**：结构化添加 / 编辑 / 删除（stdio / http / sse）、启用开关、Required / Deferred / Require confirmation、超时、实时连接状态与工具数量，保留 `env` / `headers` 等手写字段。
 - **Permissions & Sandbox**：权限模式卡片、沙箱模式卡片、Require sandbox、禁网、私有网络/浏览器访问、受保护路径、额外可写目录、Allow/Ask/Deny 规则、Agent 限制（最大轮次/超时/费用/压缩阈值/并发）。
 - **Automations（定时任务）**：Cron 表达式与预设、实时校验下次运行时间、启用/暂停、立即运行、复用会话、模型选择、开机自启；应用关闭窗口后驻留托盘继续调度。附带 `scheduled-tasks` 技能，可在对话中通过本机回环 API 管理任务。
+- 浏览器自动化使用内置的 `browser-automation` 技能和 Mote 工具，支持动作后观察、独立任务页及经批准的流程录制。默认会话上限为 8，含共享 Chrome 管理会话。更新应用时自动补充新增技能，仅更新内容未修改的内置指南，保留用户编辑和删除。
 - **Extensions**：浏览器与 Web 抓取配置、内置 `agent-browser` 状态检测、插件列表、运行时能力矩阵。
 - **命令面板（⌘K）**：命令、会话（本地 + 全文检索）、文件（名称 + 行内容）、工作区统一检索，全键盘操作。
 - **外观**：默认「招行红 + 白色」浅色主题 / 石墨深色主题 / 跟随系统；招行红（默认）、宝石蓝、翡翠绿、琥珀橙、玫瑰粉 5 套强调色即时切换；深色主题采用纯色平面，不使用泛滥渐变；统一表面、按钮、输入框、卡片与自定义浮层；所有菜单、设置页与悬停提示均为中文。
@@ -91,7 +92,7 @@ MOTE_BENCH_MOTE=/abs/path/to/mote/bin/mote go run .
 
 Windows x64 打包脚本会交叉编译内置的 `mote.exe` 运行时、把 `agent-browser.exe`、`rg.exe`、`fd.exe` 与技能资源一并复制到可执行文件旁，并在检测到 `makensis`（或 Windows 上的 mygo 自动下载）时生成 NSIS 安装包；设置 `MOTE_SKIP_INSTALLER=1` 可只生成便携目录。
 
-构建脚本会调用 `scripts/package-tools.sh`，按目标平台把固定版本的 ripgrep（`rg`）与 `fd` 下载/复制到 `resources/<os>-<arch>/tools/`；该目录会被注入内置 Mote 运行时的 `PATH` 与 `MOTE_TOOLS_DIR`，因此 shell 命令和 `grep` 工具无需系统预装即可使用，且 grep 会优先使用内置 ripgrep 的 ignore 规则。离线构建可设置 `MOTE_TOOLS_PREFER_LOCAL=1` 复用宿主机同架构二进制，或用 `RG_BIN` / `FD_BIN` 指定本地文件。
+构建脚本会调用 `scripts/package-tools.sh`，按目标平台把固定版本的 ripgrep（`rg`）、`fd` 与 `agent-browser` 下载/复制到 `resources/<os>-<arch>/tools/`；该目录会被注入内置 Mote 运行时的 `PATH` 与 `MOTE_TOOLS_DIR`，因此 shell 命令、`grep` 工具与浏览器控制无需系统预装即可使用，且 grep 会优先使用内置 ripgrep 的 ignore 规则。离线构建可设置 `MOTE_TOOLS_PREFER_LOCAL=1` 复用宿主机同架构二进制，或用 `RG_BIN` / `FD_BIN` / `AGENT_BROWSER_BIN` 指定本地文件。升级固定版本可设置 `RG_VERSION` / `FD_VERSION` / `AGENT_BROWSER_VERSION` 并配合对应的 `*_SHA256`（或 `--force` 重新下载）。
 
 应用数据目录：macOS `~/Library/Application Support/MoteBench`，Windows `%APPDATA%\MoteBench`，可用 `MOTE_BENCH_DATA_DIR` 覆盖。
 Mote 配置目录：`~/.config/mote`（遵循 `MOTE_CONFIG_DIR`），数据目录遵循 `MOTE_DATA_DIR`。

@@ -34,6 +34,7 @@ import {
 
 interface WebDraft {
   webBrowserEnabled: boolean;
+  webBrowserMaxSessions: number;
   webBrowserBinary: string;
   webBrowserHeaded: boolean;
   webBrowserPersistProfile: boolean;
@@ -72,6 +73,7 @@ function errMessage(error: unknown, fallback: string): string {
 function draftFromSettings(settings: RuntimeSettings): WebDraft {
   return {
     webBrowserEnabled: Boolean(settings.webBrowserEnabled),
+    webBrowserMaxSessions: settings.webBrowserMaxSessions ?? 8,
     webBrowserBinary: settings.webBrowserBinary ?? "",
     webBrowserHeaded: settings.webBrowserHeaded !== false,
     webBrowserPersistProfile: settings.webBrowserPersistProfile !== false,
@@ -184,6 +186,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     if (!settings || !web) return false;
     return (
       web.webBrowserEnabled !== Boolean(settings.webBrowserEnabled) ||
+      web.webBrowserMaxSessions !== (settings.webBrowserMaxSessions ?? 8) ||
       normalizeBaseUrl(web.webBrowserBinary) !== normalizeBaseUrl(settings.webBrowserBinary ?? "") ||
       web.webBrowserHeaded !== (settings.webBrowserHeaded !== false) ||
       web.webBrowserPersistProfile !== (settings.webBrowserPersistProfile !== false) ||
@@ -207,6 +210,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     const nextSettings: RuntimeSettings = {
       ...settings,
       webBrowserEnabled: trimmedWeb.webBrowserEnabled,
+      webBrowserMaxSessions: trimmedWeb.webBrowserMaxSessions,
       webBrowserBinary: trimmedWeb.webBrowserBinary,
       webBrowserHeaded: trimmedWeb.webBrowserHeaded,
       webBrowserPersistProfile: trimmedWeb.webBrowserPersistProfile,
@@ -526,6 +530,15 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                     onChange={(e) => setWeb({ ...web, webBrowserBinary: e.target.value })}
                     placeholder="agent-browser"
                     spellCheck={false}
+                  />
+                </Field>
+                <Field
+                  label="浏览器会话上限"
+                  hint="所有工作区共享上限，托管 Chrome 本身占用一个名额。0 表示不限。"
+                >
+                  <input className="input" type="number" min={0} step={1}
+                    value={web.webBrowserMaxSessions}
+                    onChange={e => setWeb({ ...web, webBrowserMaxSessions: Math.max(0, Math.floor(Number(e.target.value))) })}
                   />
                 </Field>
                 <Field

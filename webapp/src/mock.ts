@@ -350,6 +350,7 @@ let runtimeSettings: T.RuntimeSettings = {
   webFetchEnabled: true,
   webSearchProvider: "duckduckgo",
   webBrowserEnabled: true,
+  webBrowserMaxSessions: 8,
   webBrowserBinary: "agent-browser",
   webBrowserHeaded: true,
   webBrowserPersistProfile: true,

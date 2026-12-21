@@ -780,6 +780,7 @@ type RuntimeSettings struct {
 	ShowThoughts             bool     `json:"showThoughts"`
 	WebFetchEnabled          bool     `json:"webFetchEnabled"`
 	WebSearchProvider        string   `json:"webSearchProvider"`
+	WebBrowserMaxSessions    int      `json:"webBrowserMaxSessions"`
 	WebBrowserEnabled        bool     `json:"webBrowserEnabled"`
 	WebBrowserBinary         string   `json:"webBrowserBinary"`
 	WebBrowserHeaded         bool     `json:"webBrowserHeaded"`
@@ -850,6 +851,7 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 		ShowThoughts:             true,
 		WebFetchEnabled:          cmp.Or(boolVal(web, "fetch_enabled"), true),
 		WebSearchProvider:        cmp.Or(stringVal(web, "search_provider"), "duckduckgo"),
+		WebBrowserMaxSessions:    8,
 		WebBrowserEnabled:        cmp.Or(boolVal(web, "browser_enabled"), true),
 		WebBrowserBinary:         cmp.Or(stringVal(web, "browser_binary"), "agent-browser"),
 		WebBrowserHeaded:         true,
@@ -867,6 +869,9 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	}
 	if _, ok := web["fetch_enabled"]; ok {
 		out.WebFetchEnabled = boolVal(web, "fetch_enabled")
+	}
+	if _, ok := web["browser_max_sessions"]; ok {
+		out.WebBrowserMaxSessions = intVal(web, "browser_max_sessions")
 	}
 	if _, ok := web["browser_enabled"]; ok {
 		out.WebBrowserEnabled = boolVal(web, "browser_enabled")
@@ -947,6 +952,10 @@ func (s *Store) SaveSettings(in RuntimeSettings) error {
 	}
 	web["fetch_enabled"] = in.WebFetchEnabled
 	web["search_provider"] = cmp.Or(strings.TrimSpace(in.WebSearchProvider), "duckduckgo")
+	if in.WebBrowserMaxSessions < 0 {
+		return errors.New("浏览器会话上限不能为负数")
+	}
+	web["browser_max_sessions"] = in.WebBrowserMaxSessions
 	web["browser_enabled"] = in.WebBrowserEnabled
 	web["browser_binary"] = strings.TrimSpace(in.WebBrowserBinary)
 	web["browser_headed"] = in.WebBrowserHeaded

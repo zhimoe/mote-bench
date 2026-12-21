@@ -526,6 +526,7 @@ export interface RuntimeSettings {
   webFetchEnabled: boolean;
   webSearchProvider: string;
   webBrowserEnabled: boolean;
+  webBrowserMaxSessions: number;
   webBrowserBinary: string;
   webBrowserHeaded: boolean;
   webBrowserPersistProfile: boolean;

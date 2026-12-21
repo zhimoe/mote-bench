@@ -8,6 +8,11 @@ case "$(uname -m)" in
   *) echo "Unsupported macOS architecture" >&2; exit 1 ;;
 esac
 
+if [ -z "${MOTE_BIN:-}" ] && [ -f ../mote/go.mod ]; then
+  (cd ../mote && go build -trimpath -o bin/mote ./cmd/mote)
+  export MOTE_BIN="../mote/bin/mote"
+fi
+
 ./scripts/package-runtime.sh --os darwin --arch "$platform"
 ./scripts/package-tools.sh --os darwin --arch "$platform"
 (cd webapp && npm install --no-audit --no-fund >/dev/null && npm run build >/dev/null)

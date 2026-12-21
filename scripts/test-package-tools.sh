@@ -8,7 +8,7 @@ cp scripts/package-tools.sh "$tmp/scripts/"
 cp -R licenses "$tmp/"
 export MOTE_TOOLS_CACHE_DIR="$tmp/cache"
 export PATH="$tmp/bin:$PATH"
-unset RG_BIN FD_BIN RG_VERSION FD_VERSION RG_SHA256 FD_SHA256 MOTE_TOOLS_PREFER_LOCAL MOTE_TOOLS_ALLOW_UNVERIFIED
+unset RG_BIN FD_BIN AGENT_BROWSER_BIN RG_VERSION FD_VERSION AGENT_BROWSER_VERSION RG_SHA256 FD_SHA256 AGENT_BROWSER_SHA256 MOTE_TOOLS_PREFER_LOCAL MOTE_TOOLS_ALLOW_UNVERIFIED
 
 target=windows
 arch=amd64
@@ -29,6 +29,7 @@ if bash "$tmp/scripts/package-tools.sh" --os "$target" --arch "$arch"; then exit
 mkdir -p "$tmp/fixtures/rg" "$tmp/fixtures/fd"
 printf '#!/bin/sh\necho rg\n' > "$tmp/fixtures/rg/rg${exe}"
 printf '#!/bin/sh\necho fd\n' > "$tmp/fixtures/fd/fd${exe}"
+printf '#!/bin/sh\necho agent-browser\n' > "$tmp/fixtures/ab.bin"
 if [[ "$target" == "windows" ]]; then
   (cd "$tmp/fixtures/rg" && zip -q "$tmp/fixtures/rg.pkg" "rg${exe}")
   (cd "$tmp/fixtures/fd" && zip -q "$tmp/fixtures/fd.pkg" "fd${exe}")
@@ -42,6 +43,7 @@ out="\${!#}"
 case "\$*" in
   *ripgrep*) cp "$tmp/fixtures/rg.pkg" "\$out" ;;
   *fd*) cp "$tmp/fixtures/fd.pkg" "\$out" ;;
+  *agent-browser*) cp "$tmp/fixtures/ab.bin" "\$out" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -55,14 +57,24 @@ sha_of() {
 }
 RG_SHA256="$(sha_of "$tmp/fixtures/rg.pkg")" \
 FD_SHA256="$(sha_of "$tmp/fixtures/fd.pkg")" \
+AGENT_BROWSER_SHA256="$(sha_of "$tmp/fixtures/ab.bin")" \
   bash "$tmp/scripts/package-tools.sh" --os "$target" --arch "$arch"
 [[ -x "$tmp/resources/$target-$arch/tools/rg${exe}" ]]
 [[ -x "$tmp/resources/$target-$arch/tools/fd${exe}" ]]
+[[ -x "$tmp/resources/$target-$arch/tools/agent-browser${exe}" ]]
+[[ "$(cat "$tmp/resources/$target-$arch/tools/agent-browser${exe}")" == "#!/bin/sh"* ]]
+
+# A stale executable must be replaced even without --force.
+printf 'stale' > "$tmp/resources/$target-$arch/tools/agent-browser${exe}"
+AGENT_BROWSER_SHA256="$(sha_of "$tmp/fixtures/ab.bin")" \
+  bash "$tmp/scripts/package-tools.sh" --os "$target" --arch "$arch"
+cmp "$tmp/fixtures/ab.bin" "$tmp/resources/$target-$arch/tools/agent-browser${exe}"
 
 # 4. Tampered cache file must be rejected when forcing repackage.
-for f in "$tmp/cache"/*; do printf 'corrupt' > "$f"; done
+while IFS= read -r f; do printf 'corrupt' > "$f"; done < <(find "$tmp/cache" -type f)
 if RG_SHA256="$(sha_of "$tmp/fixtures/rg.pkg")" \
    FD_SHA256="$(sha_of "$tmp/fixtures/fd.pkg")" \
+   AGENT_BROWSER_SHA256="$(sha_of "$tmp/fixtures/ab.bin")" \
    bash "$tmp/scripts/package-tools.sh" --os "$target" --arch "$arch" --force; then
   exit 1
 fi
