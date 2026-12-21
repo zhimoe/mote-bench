@@ -7,14 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-
 	"github.com/zhimoe/mote-bench/internal/moteconfig"
 	"github.com/zhimoe/mote-bench/internal/process"
 )
@@ -298,7 +296,8 @@ func (d *Desktop) RunHealthCheck(ctx context.Context, dir string, testModel bool
 
 	// 3. Chrome & agent-browser
 	chrome := findChrome()
-	abBin := resolveAgentBrowser(settings.WebBrowserBinary)
+	status, browserErr := d.mote.BrowserControl(ctx, "status", "")
+	profileDir, abBin := status.ProfileDir, status.ResolvedBin
 	switch {
 	case chrome != "" && abBin != "":
 		add(HealthCheckItem{
@@ -352,16 +351,17 @@ func (d *Desktop) RunHealthCheck(ctx context.Context, dir string, testModel bool
 	}
 
 	// 5. Chrome Profile lock state
-	profileDir := moteconfig.ResolveBrowserProfileDir(settings.WebBrowserProfileDir)
 	locks := profileLockFiles(profileDir)
-	if len(locks) > 0 {
+	if browserErr != nil {
+		add(HealthCheckItem{ID: "profile_lock", Title: "浏览器管理", Status: "error", Detail: browserErr.Error()})
+	} else if len(locks) > 0 {
 		add(HealthCheckItem{
 			ID:        "profile_lock",
 			Title:     "浏览器 Profile 锁状态",
 			Status:    "warn",
-			Detail:    fmt.Sprintf("检测到 %d 个锁文件（Chrome 正在运行或异常退出残留）；若浏览器启动报错可一键释放（保留登录态）", len(locks)),
+			Detail:    fmt.Sprintf("发现 %d 个锁文件，Chrome 运行时会正常创建这些文件。可尝试关闭空闲浏览器，使用中的任务将保留", len(locks)),
 			FixAction: "unlock_profile",
-			FixLabel:  "一键释放锁",
+			FixLabel:  "关闭空闲浏览器",
 		})
 	} else {
 		add(HealthCheckItem{
@@ -435,36 +435,12 @@ func (d *Desktop) FixHealthIssue(ctx context.Context, action string) (string, er
 		}
 		return "已恢复推荐浏览器配置（有头模式 + 持久化 Profile）", nil
 	case "unlock_profile":
-		settings, err := d.config.ReadSettings()
+		result, err := d.mote.BrowserControl(ctx, "stop", "")
 		if err != nil {
 			return "", err
 		}
-		profileDir := moteconfig.ResolveBrowserProfileDir(settings.WebBrowserProfileDir)
-		sessName := persistentProfileSessionName(profileDir)
-		if bin := resolveAgentBrowser(settings.WebBrowserBinary); bin != "" {
-			for _, s := range []string{sessName, "mote-login"} {
-				cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				cmd := exec.CommandContext(cctx, bin, "--session", s, "close")
-				hideHelperConsole(cmd)
-				_ = cmd.Run()
-				cancel()
-			}
-		}
-		time.Sleep(350 * time.Millisecond)
-		removed := 0
-		for _, lockPath := range profileLockFiles(profileDir) {
-			if err := os.Remove(lockPath); err == nil {
-				removed++
-			}
-		}
-		d.record("", "", "health.unlockProfile", profileDir, nil)
-		if remaining := profileLockFiles(profileDir); len(remaining) > 0 {
-			return "", errors.New("仍有 Chrome 窗口占用 Profile，请先关闭工作台 Chrome 窗口后再点一次释放")
-		}
-		if removed > 0 {
-			return fmt.Sprintf("已释放浏览器 Profile 锁（保留所有登录态，清理 %d 个残留锁文件）", removed), nil
-		}
-		return "已关闭残留浏览器会话并确认 Profile 无锁冲突", nil
+		d.record("", "", "health.unlockProfile", result.ProfileDir, nil)
+		return "已关闭空闲的工作台浏览器，保留登录态", nil
 	case "reinstall_runtime":
 		if _, err := d.InstallMote(ctx); err != nil {
 			return "", err

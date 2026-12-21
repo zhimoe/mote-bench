@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -77,78 +76,7 @@ func DataDir() string {
 
 func ConfigPath() string      { return filepath.Join(ConfigDir(), "config.json") }
 func CredentialsPath() string { return filepath.Join(ConfigDir(), "credentials.json") }
-func SessionDBPath() string { return filepath.Join(DataDir(), "mote.db") }
-
-// DefaultBrowserProfileDir matches Mote's default persistent Chrome profile path.
-func DefaultBrowserProfileDir() string {
-	home, _ := os.UserHomeDir()
-	return BrowserProfileDirForOS(runtime.GOOS, DataDir(), os.Getenv("LOCALAPPDATA"), home)
-}
-
-// BrowserProfileDirForOS computes the persistent Chrome profile directory for
-// the given platform and environment directories.
-func BrowserProfileDirForOS(goos, dataDir, localAppData, home string) string {
-	joinWin := func(parts ...string) string {
-		var cleaned []string
-		for i, p := range parts {
-			p = strings.ReplaceAll(p, "/", `\`)
-			if i > 0 {
-				p = strings.TrimLeft(p, `\`)
-			}
-			if i < len(parts)-1 {
-				p = strings.TrimRight(p, `\`)
-			}
-			if p != "" {
-				cleaned = append(cleaned, p)
-			}
-		}
-		return strings.Join(cleaned, `\`)
-	}
-	if d := strings.TrimSpace(dataDir); d != "" {
-		if goos == "windows" {
-			return joinWin(d, "browser-profile")
-		}
-		return filepath.Join(d, "browser-profile")
-	}
-	if goos == "windows" && strings.TrimSpace(localAppData) != "" {
-		return joinWin(localAppData, "Mote", "browser-profile")
-	}
-	if h := strings.TrimSpace(home); h != "" {
-		if goos == "windows" {
-			return joinWin(h, ".local", "share", "mote", "browser-profile")
-		}
-		return filepath.Join(h, ".local", "share", "mote", "browser-profile")
-	}
-	if goos == "windows" {
-		return joinWin(".mote-data", "browser-profile")
-	}
-	return filepath.Join(".mote-data", "browser-profile")
-}
-
-// ResolveBrowserProfileDir expands a custom profile path or returns the default.
-func ResolveBrowserProfileDir(configured string) string {
-	p := strings.TrimSpace(configured)
-	if p == "" {
-		return DefaultBrowserProfileDir()
-	}
-	if p == "~" {
-		if h, err := os.UserHomeDir(); err == nil {
-			return h
-		}
-		return p
-	}
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		if h, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(h, rest)
-		}
-	}
-	if rest, ok := strings.CutPrefix(p, `~\`); ok {
-		if h, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(h, filepath.FromSlash(strings.ReplaceAll(rest, `\`, "/")))
-		}
-	}
-	return p
-}
+func SessionDBPath() string   { return filepath.Join(DataDir(), "mote.db") }
 
 type Store struct {
 	mu   sync.Mutex
@@ -831,25 +759,25 @@ func extractAPIError(raw []byte) string {
 }
 
 type RuntimeSettings struct {
-	DefaultProvider   string   `json:"defaultProvider"`
-	PermissionsMode   string   `json:"permissionsMode"`
-	Allow             []string `json:"allow"`
-	Ask               []string `json:"ask"`
-	Deny              []string `json:"deny"`
-	ProtectedPaths    []string `json:"protectedPaths"`
-	AllowPrivateNet   bool     `json:"allowPrivateNet"`
-	SandboxMode       string   `json:"sandboxMode"`
-	SandboxRequire    bool     `json:"sandboxRequire"`
-	SandboxNoNetwork  bool     `json:"sandboxNoNetwork"`
-	WriteRoots        []string `json:"writeRoots"`
-	MaxTurns          int      `json:"maxTurns"`
-	TurnTimeoutSec    int      `json:"turnTimeoutSec"`
-	MaxCostUSD        float64  `json:"maxCostUsd"`
-	CompactThreshold  int      `json:"compactThreshold"`
-	MaxParallelAgents int      `json:"maxParallelAgents"`
-	MaxSubagentDepth  int      `json:"maxSubagentDepth"`
-	MaxParallelTools  int      `json:"maxParallelTools"`
-	ShowThoughts      bool     `json:"showThoughts"`
+	DefaultProvider          string   `json:"defaultProvider"`
+	PermissionsMode          string   `json:"permissionsMode"`
+	Allow                    []string `json:"allow"`
+	Ask                      []string `json:"ask"`
+	Deny                     []string `json:"deny"`
+	ProtectedPaths           []string `json:"protectedPaths"`
+	AllowPrivateNet          bool     `json:"allowPrivateNet"`
+	SandboxMode              string   `json:"sandboxMode"`
+	SandboxRequire           bool     `json:"sandboxRequire"`
+	SandboxNoNetwork         bool     `json:"sandboxNoNetwork"`
+	WriteRoots               []string `json:"writeRoots"`
+	MaxTurns                 int      `json:"maxTurns"`
+	TurnTimeoutSec           int      `json:"turnTimeoutSec"`
+	MaxCostUSD               float64  `json:"maxCostUsd"`
+	CompactThreshold         int      `json:"compactThreshold"`
+	MaxParallelAgents        int      `json:"maxParallelAgents"`
+	MaxSubagentDepth         int      `json:"maxSubagentDepth"`
+	MaxParallelTools         int      `json:"maxParallelTools"`
+	ShowThoughts             bool     `json:"showThoughts"`
 	WebFetchEnabled          bool     `json:"webFetchEnabled"`
 	WebSearchProvider        string   `json:"webSearchProvider"`
 	WebBrowserEnabled        bool     `json:"webBrowserEnabled"`
@@ -911,15 +839,15 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 		AllowPrivateNet: allowPrivateNetValue(perm),
 		SandboxMode:     cmp.Or(stringVal(sandbox, "mode"), "workspace-write"),
 		SandboxRequire:  true, SandboxNoNetwork: boolVal(sandbox, "no_network"),
-		WriteRoots:        sliceStrings(sandbox["write_roots"]),
-		MaxTurns:          cmp.Or(intVal(agent, "max_turns"), 50),
-		TurnTimeoutSec:    cmp.Or(intVal(agent, "turn_timeout_sec"), 600),
-		MaxCostUSD:        floatVal(agent["max_cost_usd"]),
-		CompactThreshold:  cmp.Or(intVal(agent, "compact_threshold"), 100000),
-		MaxParallelAgents: cmp.Or(intVal(agent, "max_parallel_agents"), 4),
-		MaxSubagentDepth:  cmp.Or(intVal(agent, "max_subagent_depth"), 2),
-		MaxParallelTools:  cmp.Or(intVal(agent, "max_parallel_tools"), 4),
-		ShowThoughts:      true,
+		WriteRoots:               sliceStrings(sandbox["write_roots"]),
+		MaxTurns:                 cmp.Or(intVal(agent, "max_turns"), 50),
+		TurnTimeoutSec:           cmp.Or(intVal(agent, "turn_timeout_sec"), 600),
+		MaxCostUSD:               floatVal(agent["max_cost_usd"]),
+		CompactThreshold:         cmp.Or(intVal(agent, "compact_threshold"), 100000),
+		MaxParallelAgents:        cmp.Or(intVal(agent, "max_parallel_agents"), 4),
+		MaxSubagentDepth:         cmp.Or(intVal(agent, "max_subagent_depth"), 2),
+		MaxParallelTools:         cmp.Or(intVal(agent, "max_parallel_tools"), 4),
+		ShowThoughts:             true,
 		WebFetchEnabled:          cmp.Or(boolVal(web, "fetch_enabled"), true),
 		WebSearchProvider:        cmp.Or(stringVal(web, "search_provider"), "duckduckgo"),
 		WebBrowserEnabled:        cmp.Or(boolVal(web, "browser_enabled"), true),

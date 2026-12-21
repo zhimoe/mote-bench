@@ -338,13 +338,6 @@ func TestBrowserProfileAndDisabledSkills(t *testing.T) {
 		t.Fatalf("browser settings round-trip failed: %+v", got)
 	}
 
-	if got := BrowserProfileDirForOS("windows", "", `C:\Users\bob\AppData\Local`, `C:\Users\bob`); got != `C:\Users\bob\AppData\Local\Mote\browser-profile` {
-		t.Fatalf("windows profile path = %q", got)
-	}
-	if got := BrowserProfileDirForOS("darwin", "/tmp/data", "", "/Users/bob"); got != filepath.Join("/tmp/data", "browser-profile") {
-		t.Fatalf("darwin profile path = %q", got)
-	}
-
 	// Skill enable/disable persists cleanly without removing unrelated config.
 	disabled, err := s.SetSkillEnabled("code-review", false)
 	if err != nil || len(disabled) != 1 || disabled[0] != "code-review" {

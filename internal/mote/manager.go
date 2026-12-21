@@ -123,14 +123,15 @@ func (b *tailBuffer) String() string {
 
 // Manager locates the Mote binary and owns one serve process per workspace.
 type Manager struct {
-	mu           sync.Mutex
-	dataDir      string
-	resourcesDir string
-	customPath   string
-	extraEnv     func() []string
-	servers      map[string]*Server
-	installing   sync.Mutex
-	info         *BinaryInfo
+	mu             sync.Mutex
+	dataDir        string
+	resourcesDir   string
+	customPath     string
+	extraEnv       func() []string
+	servers        map[string]*Server
+	installing     sync.Mutex
+	info           *BinaryInfo
+	browserRuntime os.FileInfo
 }
 
 func NewManager(dataDir, resourcesDir string) *Manager {
@@ -718,4 +719,67 @@ func mergeEnv(base, extra []string) []string {
 		}
 	}
 	return out
+}
+
+type BrowserResult struct {
+	ProfileDir  string `json:"profileDir"`
+	ResolvedBin string `json:"resolvedBin"`
+	Pages       []struct {
+		ID    string `json:"targetId"`
+		Title string `json:"title"`
+	} `json:"pages,omitempty"`
+	JPEG string `json:"jpeg,omitempty"`
+}
+
+// BrowserControl uses the same runtime and bundled tools as workspace servers.
+func (m *Manager) BrowserControl(ctx context.Context, action, arg string) (BrowserResult, error) {
+	info := m.Locate(ctx)
+	if !info.Available {
+		return BrowserResult{}, fmt.Errorf("Mote runtime unavailable: %s", info.Error)
+	}
+	current, err := os.Stat(info.Path)
+	if err != nil {
+		return BrowserResult{}, err
+	}
+	m.mu.Lock()
+	extra := m.extraEnv
+	previous := m.browserRuntime
+	m.mu.Unlock()
+	// Older runtimes treat unknown commands as chat prompts. Probe once per
+	// executable before passing a login URL or a local profile path.
+	if previous == nil || !os.SameFile(previous, current) || previous.ModTime() != current.ModTime() || previous.Size() != current.Size() {
+		check, stop := context.WithTimeout(ctx, 3*time.Second)
+		defer stop()
+		help := exec.CommandContext(check, info.Path, "--help")
+		hideConsole(help)
+		usage, err := help.Output()
+		if err != nil || !bytes.Contains(usage, []byte("browser status")) {
+			return BrowserResult{}, errors.New("当前 Mote 运行时不支持浏览器管理，请更新运行时")
+		}
+		m.mu.Lock()
+		m.browserRuntime = current
+		m.mu.Unlock()
+	}
+	args := []string{"browser", action}
+	if arg != "" {
+		args = append(args, arg)
+	}
+	c, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(c, info.Path, args...)
+	hideConsole(cmd)
+	if extra != nil {
+		cmd.Env = mergeEnv(os.Environ(), extra())
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if err != nil {
+		return BrowserResult{}, fmt.Errorf("Mote 浏览器管理失败：%w %s", err, strings.TrimSpace(stderr.String()))
+	}
+	var result BrowserResult
+	if json.Unmarshal(data, &result) != nil || result.ProfileDir == "" {
+		return BrowserResult{}, errors.New("请更新 Mote 运行时以支持浏览器管理")
+	}
+	return result, nil
 }

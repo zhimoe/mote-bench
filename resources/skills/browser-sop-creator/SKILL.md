@@ -26,7 +26,7 @@ description: 仅当用户明确要求“编写/沉淀/保存浏览器 SOP”或�
    - 定位元素时记录**稳定语义文案 / ARIA 角色 / 区域标题**，**禁止**把单次运行生成的 `@e1` 编号写死进 SOP。
    - 若页面改版、找不到目标按钮、出现未预期弹窗或中途登录态失效，**禁止盲猜点击**——立即截图并调用 `browser(action="handoff", ...)` 交由人工确认。
 5. **收尾规范**
-   - 流程结束后按需保存/发布产物（截图、下载文件、结构化汇总）；**持久化 Profile 模式下不要调用 `browser(action="close")`**，保留窗口即可在后续对话和新会话中直接复用登录态。
+   - 流程结束后按需保存/发布产物（截图、下载文件、结构化汇总）；用 `browser(action="close")` 释放已完成的任务页，持久化登录态会保留。
 
 ## SOP 编写流程
 
@@ -65,7 +65,7 @@ description: <一句话说明适用系统与触发场景，明确触发边界>
   `browser(action="handoff", value="请在 Chrome 窗口完成 <系统名> 登录，完成后点击继续。")`
 
 ## 分步操作
-1. `browser(action="open", url="<URL>")` → `browser(action="wait", value="2000")` → `browser(action="snapshot")`。
+1. `browser(action="open", url="<URL>")` → `browser(action="wait", condition="text", value="<页面就绪标志>", observe="snapshot")`。
 2. 按语义文案定位并操作：<描述按钮/输入框的可见文案与校验条件，不写死 @e1>。
 3. <高风险步骤示例>：`browser(action="click", ref="<当前 snapshot 中的提交按钮>", confirm=true, reason="即将提交 <具体对象与内容>")`。
 4. 确认结果出现后再执行 `browser(action="screenshot", value="<result.png>")` 留证。
@@ -75,5 +75,5 @@ description: <一句话说明适用系统与触发场景，明确触发边界>
 
 ## 异常处理与收尾
 - 页面结构变化、未找到预期文案或出现未知弹窗时，禁止盲猜点击，立即截图并 `handoff`。
-- 产出整理完成后，持久化 Profile 模式下保持窗口开启以便后续对话复用，无需调用 `browser(action="close")`。
+- 产出整理完成后，调用 `browser(action="close")` 释放当前任务页。
 ```

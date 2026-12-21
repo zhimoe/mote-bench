@@ -68,3 +68,49 @@ func TestInstallReextractsChangedArchiveWithSameVersion(t *testing.T) {
 		t.Fatalf("reinstall content = %q, %v", raw, err)
 	}
 }
+
+func TestBrowserControlUsesRuntimeEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mote")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "mote 1"; exit; fi
+if [ "$1" = "--help" ]; then echo "browser status"; exit; fi
+[ "$1" = browser ] && [ "$2" = login ] && [ "$3" = "https://example.com/" ] && [ "$MOTE_TOOLS_DIR" = fixture ] || exit 1
+echo '{"profileDir":"/runtime/profile","resolvedBin":"/runtime/agent-browser"}'
+`
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(dir, dir)
+	m.SetBinary(path)
+	m.SetExtraEnv(func() []string { return []string{"MOTE_TOOLS_DIR=fixture"} })
+	result, err := m.BrowserControl(t.Context(), "login", "https://example.com/")
+	if err != nil || result.ProfileDir != "/runtime/profile" || result.ResolvedBin != "/runtime/agent-browser" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestLegacyRuntimeNeverReceivesBrowserArgs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mote")
+	log := filepath.Join(dir, "args")
+	t.Setenv("TEST_MOTE_ARGS", log)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\necho \"$@\" >> \"$TEST_MOTE_ARGS\"\necho legacy\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(dir, dir)
+	m.SetBinary(path)
+	if _, err := m.BrowserControl(t.Context(), "login", "https://example.org/private"); err == nil {
+		t.Fatal("legacy runtime accepted")
+	}
+	data, err := os.ReadFile(log)
+	if err != nil || strings.Contains(string(data), "private") {
+		t.Fatalf("unexpected invocation %s %v", data, err)
+	}
+}

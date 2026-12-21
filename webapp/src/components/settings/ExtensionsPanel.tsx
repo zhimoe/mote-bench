@@ -246,17 +246,17 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
   };
 
   const clearLoginState = async () => {
-    if (clearingProfile) return;
+    if (clearingProfile || !browser?.profileDir) return;
     const ok = await confirmAction({
       title: "清除浏览器登录态？",
-      message: `将清空持久化 Chrome Profile（${browser?.profileDir || "browser-profile"}）中保存的所有 Cookie、LocalStorage 和 SSO 登录会话。下次访问内网系统需要重新扫码登录。`,
+      message: `将清空持久化 Chrome Profile（${browser?.profileDir || "browser-profile"}）中保存的所有 Cookie、LocalStorage 和 SSO 登录会话。此操作会删除整个工作台 Profile 目录。请先结束使用它的浏览器任务，其他工作区服务会继续运行。`,
       confirmLabel: "确认清除",
       danger: true,
     });
     if (!ok) return;
     setClearingProfile(true);
     try {
-      await call("ClearBrowserProfile");
+      await call("ClearBrowserProfile", browser.profileDir);
       toast("浏览器登录态已清除", "success");
       await load(true);
     } catch (err) {
@@ -468,7 +468,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                   <div className="sp-toggle-text">
                     <span className="sp-toggle-label">持久化登录态（复用 Profile，推荐）</span>
                     <span className="sp-toggle-hint">
-                      使用独立的工作台 Chrome Profile 目录保存 Cookie（含扫码会话）与 LocalStorage，跨会话直接复用且重启后自动恢复登录态。
+                      每个任务使用独立标签页，工作区之间共享此 Profile 的 Cookie 和本地存储。关闭任务页后保留登录态。
                     </span>
                   </div>
                   <Toggle
@@ -596,7 +596,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                   <Button
                     variant="soft"
                     size="sm"
-                    disabled={launchingChrome}
+                    disabled={launchingChrome || !browser?.binaryAvailable || !browser.persistProfile || browser.autoConnect || !!browser.cdp}
                     onClick={() => void launchWorkbenchChrome()}
                   >
                     {launchingChrome ? <Spinner /> : <ExternalLink size={13} />}
@@ -640,10 +640,13 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                 </div>
               </div>
 
+              {browser?.persistProfile && !browser.cdp && !browser.autoConnect && (
+                <BrowserPreview key={browser.profileDir} />
+              )}
               <div className="ext-note">
                 <Info size={14} />
                 <span>
-                  登录状态（Cookie / 扫码会话 / LocalStorage）保存在上述独立 Profile 与自动恢复快照中，跨对话直接复用窗口，重启后也会自动恢复登录态；
+                  登录状态（Cookie / 扫码会话 / LocalStorage）保存在上述独立 Profile 与自动恢复快照中，跨对话共享账号。隔离不同账号时请使用不同的 Profile 目录。
                   与 <code className="sp-code">web.allowed_domains</code> 同时启用会冲突（agent-browser 安全限制）。
                 </span>
               </div>
@@ -877,6 +880,57 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+function BrowserPreview() {
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState("");
+  const [pages, setPages] = useState<{targetId: string; title: string}[]>([]);
+  const [image, setImage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    let stopped = false;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        if (!document.hidden) {
+          const result = await call("BrowserPreview", target);
+          if (stopped) return;
+          setPages(result.pages || []);
+          setImage(result.jpeg || "");
+          setError("");
+        }
+        if (!stopped) timer = window.setTimeout(refresh, target ? 1200 : 3000);
+      } catch (err) {
+        if (!stopped) {
+          setImage("");
+          setError(errMessage(err, "预览已停止，请重新打开"));
+        }
+      }
+    }
+    void refresh();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [open, target]);
+
+  return (
+    <div className="ext-profile-meta">
+      <div className="ext-profile-actions">
+        <Button variant="soft" size="sm" onClick={() => {
+          setOpen(!open); setTarget(""); setImage(""); setPages([]); setError("");
+        }}>{open ? "停止预览" : "预览工作台标签页"}</Button>
+        {open && <select className="input input-sm" value={target} onChange={e => {
+          setImage(""); setTarget(e.target.value);
+        }}>
+          <option value="">选择标签页以开始只读预览</option>
+          {pages.map((p, i) => <option key={p.targetId} value={p.targetId}>{i + 1} · {p.title || "无标题"}</option>)}
+        </select>}
+      </div>
+      {error && <Hint tone="warn">{error}</Hint>}
+      {open && image && <img src={"data:image/jpeg;base64," + image} alt="工作台标签页只读预览" style={{width: "100%", maxHeight: 420, objectFit: "contain"}} />}
     </div>
   );
 }

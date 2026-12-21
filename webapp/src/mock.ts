@@ -1140,6 +1140,7 @@ const handlers: Record<string, Handler> = {
   PreviewCheckpoint: () => ({ revision: "cp-rev-1", partial: false, patch: PATCH_PALETTE }),
   RestoreCheckpoint: () => {},
   SaveCheckpoint: () => {},
+  BrowserPreview: () => ({ pages: [] }),
   BrowserStatus: () => ({
     chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     configuredBin: "agent-browser",

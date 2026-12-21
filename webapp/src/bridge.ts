@@ -207,9 +207,10 @@ export interface DesktopApi {
   PreviewCheckpoint(dir: string, session: string, id: string): Promise<T.CheckpointPreview>;
   RestoreCheckpoint(dir: string, session: string, id: string, revision: string): Promise<void>;
   SaveCheckpoint(dir: string, session: string, label: string): Promise<void>;
+  BrowserPreview(target: string): Promise<{ pages?: {targetId: string; title: string}[]; jpeg?: string }>;
   BrowserStatus(): Promise<T.BrowserStatus>;
   LaunchBrowserForLogin(url: string): Promise<void>;
-  ClearBrowserProfile(): Promise<void>;
+  ClearBrowserProfile(confirmedPath: string): Promise<void>;
   SetNativeTheme(theme: string): Promise<void>;
   Language(): Promise<string>;
   SetLanguage(language: string): Promise<void>;
