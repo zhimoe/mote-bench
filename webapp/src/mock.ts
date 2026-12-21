@@ -368,10 +368,12 @@ let mcpServers: T.MCPServerView[] = [
 /* --------------------------------- skills -------------------------------- */
 
 let skills: T.SkillRecord[] = [
-  { name: "changelog", description: "Turn merged commits into a polished changelog section grouped by type.", dir: "changelog", path: "~/.config/mote/skills/changelog/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "changelog"\ndescription: "Turn merged commits into a polished changelog section grouped by type."\n---\n\nInspect recent commits with git log, group them into Features, Fixes, and Internal, and write a concise changelog entry with PR links when available.\n` },
-  { name: "codereview", description: "Review a diff for correctness, regressions, and missing tests.", dir: "codereview", path: "~/.config/mote/skills/codereview/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "codereview"\ndescription: "Review a diff for correctness, regressions, and missing tests."\n---\n\nRead the current diff, trace affected call sites, and report findings ordered by severity with exact file and line references. Do not edit code unless asked.\n` },
-  { name: "release-notes", description: "Draft release notes and a verification checklist for this repository.", dir: "release-notes", path: `${DIR}/.mote/skills/release-notes/SKILL.md`, source: "workspace", scope: "workspace", editable: true, loaded: true, enabled: true, content: `---\nname: "release-notes"\ndescription: "Draft release notes and a verification checklist for this repository."\n---\n\nCollect merged changes since the last tag, summarize user-facing impact, and include a short verification checklist.\n` },
-  { name: "office-docs", description: "Shared Office document toolkit from ~/.agents/skills.", dir: "office-docs", path: "~/.agents/skills/office-docs/SKILL.md", source: "user", scope: "shared", editable: false, loaded: true, enabled: true, content: `---\nname: "office-docs"\ndescription: "Shared Office document toolkit from ~/.agents/skills."\n---\n\nShared skill managed for all agents on this machine. Create and edit DOCX, XLSX, and PPTX files using the Python helpers in this skill folder.\n` },
+  { name: "data-analysis", description: "探索分析 Excel/CSV 报表、清洗数据并输出可视化图表与结论摘要。", dir: "data-analysis", path: "~/.config/mote/skills/data-analysis/SKILL.md", source: "configured", scope: "configured", editable: false, loaded: true, enabled: true, content: `---\nname: "data-analysis"\ndescription: "探索分析 Excel/CSV 报表、清洗数据并输出可视化图表与结论摘要。"\n---\n\n读取表格并检查字段类型、缺失值与异常项，生成汇总表、趋势图表与精炼结论。\n` },
+  { name: "browser-sop-creator", description: "将 Chrome 内网系统操作步骤沉淀为可复用的浏览器 SOP 技能。", dir: "browser-sop-creator", path: "~/.config/mote/skills/browser-sop-creator/SKILL.md", source: "configured", scope: "configured", editable: false, loaded: true, enabled: true, content: `---\nname: "browser-sop-creator"\ndescription: "将 Chrome 内网系统操作步骤沉淀为可复用的浏览器 SOP 技能。"\n---\n\n记录目标系统入口、菜单路径与高风险操作审批红线，生成标准 SKILL.md。\n` },
+  { name: "code-review", description: "基于当前 Git Diff 或会话快照审查逻辑缺陷、回归风险与缺失测试。", dir: "code-review", path: "~/.config/mote/skills/code-review/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "code-review"\ndescription: "基于当前 Git Diff 或会话快照审查逻辑缺陷、回归风险与缺失测试。"\n---\n\n读取当前 diff，按严重程度输出带文件与行号引用的审查意见。\n` },
+  { name: "commit-and-pr", description: "整理变更并生成规范的 Commit Message 与 PR 描述。", dir: "commit-and-pr", path: "~/.config/mote/skills/commit-and-pr/SKILL.md", source: "user", scope: "user", editable: true, loaded: true, enabled: true, content: `---\nname: "commit-and-pr"\ndescription: "整理变更并生成规范的 Commit Message 与 PR 描述。"\n---\n\n按变更主题分组暂存，生成 Conventional Commits 提交信息与变更摘要。\n` },
+  { name: "release-notes", description: "为当前仓库整理版本发布说明与回归检查清单。", dir: "release-notes", path: `${DIR}/.mote/skills/release-notes/SKILL.md`, source: "workspace", scope: "workspace", editable: true, loaded: true, enabled: true, content: `---\nname: "release-notes"\ndescription: "为当前仓库整理版本发布说明与回归检查清单。"\n---\n\n汇总上一标签以来的合并变更，生成面向用户的发布说明与验证清单。\n` },
+  { name: "scheduled-tasks", description: "用自然语言创建、暂停、恢复或删除 MoteBench Cron 定时任务。", dir: "scheduled-tasks", path: "~/.config/mote/skills/scheduled-tasks/SKILL.md", source: "configured", scope: "configured", editable: false, loaded: true, enabled: false, content: `---\nname: "scheduled-tasks"\ndescription: "用自然语言创建、暂停、恢复或删除 MoteBench Cron 定时任务。"\n---\n\n通过 MoteBench 本地调度 API 管理周期性自动化任务。\n` },
 ];
 
 let globalRules = `# Personal rules\n\n- Prefer small, focused diffs and explain trade-offs briefly.\n- Always run the narrowest relevant test before concluding.\n- Never commit secrets or edit .env files.\n- When reviewing code, lead with concrete findings and file references.\n`;
@@ -695,14 +697,51 @@ const handlers: Record<string, Handler> = {
   StopAgent: () => true,
   Artifacts: (_d: string, id: string) => [
     ...demoUploads.filter((a) => a.session_id === id),
+    { id: "art-xlsx-demo", session_id: id, name: "q4-sales-report.xlsx", path: "artifacts/q4-sales-report.xlsx", kind: "output", size: 42680, sha256: "b1c2d3e4", created_at: iso(-1000 * 60 * 8) },
+    { id: "art-html-demo", session_id: id, name: "kpi-dashboard.html", path: "artifacts/kpi-dashboard.html", kind: "output", size: 3240, sha256: "f1e2d3c4", created_at: iso(-1000 * 60 * 5) },
     { id: "art-pdf-demo", session_id: id, name: "palette-spec.pdf", path: "mote-upload-demo/palette-spec.pdf", kind: "input", size: 2481638, sha256: "c0ffee01", created_at: iso(-1000 * 60 * 23) },
     { id: "art-notes-demo", session_id: id, name: "keyboard-notes.txt", path: "mote-upload-demo/keyboard-notes.txt", kind: "input", size: 1862, sha256: "c0ffee02", created_at: iso(-1000 * 60 * 23) },
     { id: "art1", session_id: id, name: "palette-benchmark.md", path: "artifacts/palette-benchmark.md", kind: "output", size: 1824, sha256: "a1b2c3d4", created_at: iso(-1000 * 60 * 6) },
-    { id: "art2", session_id: id, name: "commands-spec.json", path: "artifacts/commands-spec.json", kind: "output", size: 642, sha256: "e5f6a7b8", created_at: iso(-1000 * 60 * 4) },
   ],
   PickUpload: () => { throw new Error("Demo mode: uploads are disabled"); },
   UploadFile: () => { throw new Error("Demo mode: uploads are disabled"); },
   ArtifactPreview: (_d: string, _id: string, artifactId: string) => {
+    if (artifactId === "art-xlsx-demo") {
+      return {
+        name: "q4-sales-report.xlsx", binary: false, truncated: false, size: 42680, kind: "spreadsheet", text: "",
+        sheets: [
+          {
+            name: "月度营收汇总",
+            totalRows: 5,
+            totalCols: 5,
+            rows: [
+              ["月份", "华东区(万)", "华南区(万)", "华北区(万)", "同比增速"],
+              ["2026-10", "1,280.4", "964.2", "742.0", "+14.2%"],
+              ["2026-11", "1,412.8", "1,028.5", "815.6", "+18.6%"],
+              ["2026-12", "1,695.0", "1,190.3", "924.8", "+22.4%"],
+              ["Q4 合计", "4,388.2", "3,183.0", "2,482.4", "+18.8%"],
+            ],
+          },
+          {
+            name: "重点客户明细",
+            totalRows: 4,
+            totalCols: 4,
+            rows: [
+              ["客户名称", "签约产品", "合同额(万)", "审批状态"],
+              ["星海科技", "企业数据平台", "420.0", "已归档"],
+              ["远景制造", "智能质检套件", "315.5", "待财务复核"],
+              ["华铭金融", "合规风控引擎", "580.0", "已审批"],
+            ],
+          },
+        ],
+      };
+    }
+    if (artifactId === "art-html-demo") {
+      return {
+        name: "kpi-dashboard.html", binary: false, truncated: false, size: 3240, kind: "html",
+        text: `<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:16px;background:#faf9f8;color:#1f2328"><h3 style="margin:0 0 12px;color:#c7000b">Q4 业务核心指标看板</h3><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"><div style="background:#fff;border:1px solid #e7e4e2;border-radius:10px;padding:12px"><div style="font-size:12px;color:#7b7d86">总营收</div><div style="font-size:22px;font-weight:700;margin-top:4px">¥1.005 亿</div><div style="font-size:12px;color:#15803d;margin-top:2px">+18.8% YoY</div></div><div style="background:#fff;border:1px solid #e7e4e2;border-radius:10px;padding:12px"><div style="font-size:12px;color:#7b7d86">审批平均耗时</div><div style="font-size:22px;font-weight:700;margin-top:4px">1.4 小时</div><div style="font-size:12px;color:#15803d;margin-top:2px">-42% 环比提速</div></div><div style="background:#fff;border:1px solid #e7e4e2;border-radius:10px;padding:12px"><div style="font-size:12px;color:#7b7d86">自动化任务</div><div style="font-size:22px;font-weight:700;margin-top:4px">98.6%</div><div style="font-size:12px;color:#4b4d55;margin-top:2px">成功率 (142 次)</div></div></div></body></html>`,
+      };
+    }
     if (artifactId === "art-pdf-demo") {
       return {
         name: "palette-spec.pdf", binary: false, truncated: false, size: 2481638, kind: "pdf",

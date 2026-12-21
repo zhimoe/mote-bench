@@ -448,8 +448,8 @@ export function Composer(props: ComposerProps) {
       .filter(
         (s) =>
           !query ||
-          s.name.toLowerCase().includes(query) ||
-          s.dir.toLowerCase().includes(query) ||
+          (s.name || "").toLowerCase().includes(query) ||
+          (s.dir || "").toLowerCase().includes(query) ||
           (s.description || "").toLowerCase().includes(query),
       )
       .map((s) => ({
@@ -536,7 +536,7 @@ export function Composer(props: ComposerProps) {
 
   const updateMention = (value: string, caret: number) => {
     const before = value.slice(0, caret);
-    const slash = before.match(/^\/([a-zA-Z0-9_-]*)$/);
+    const slash = before.match(/^\/([^\s/]*)$/);
     if (slash) {
       setMention((m) => ({ kind: "slash", query: slash[1], start: 0, index: m?.kind === "slash" && m.query === slash[1] ? Math.min(m.index, 15) : 0 }));
       return;
@@ -1233,7 +1233,7 @@ export function Composer(props: ComposerProps) {
             className="composer-send"
             title={busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
             aria-label="发送"
-            disabled={!restored || sending || (!text.trim() && !hasAttachments)}
+            disabled={!restored || sending || (!text.trim() && !boundSkill && !hasAttachments)}
             onClick={() => void submit()}
           >
             {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ArrowUp size={17} strokeWidth={2.4} />}

@@ -43,9 +43,16 @@ python desktop-eval/run.py paths drafts attachments
 | approval | 本地模型请求命令审批，切换标签后拒绝并完成回合 | 桌面 |
 | long | 900 行中文代码，检查末尾标记、滚动和手动压缩 | 桌面 |
 | artifact | 调用 publish_artifact 发布测试文件，界面预览，另存后比对字节 | 桌面 |
+| preview | 表格、SVG、Mermaid 与 HTML 在附件、文件面板和产物面板中的预览与沙箱边界 | 桌面 |
+| skills | 技能斜杠排序、绑定后发送、禁用持久化，以及从 ~/.claude/skills 导入 | 桌面 |
+| browser | 持久化 Chrome Profile 设置保存、重载恢复、非法 URL 拒绝与清除登录态 | 桌面 |
+| actions | Changes Diff/更改块、编辑器行和终端报错一键带入对话 | 桌面 |
 | provider / faults | 配置生命周期、连通性、401、429、500 和超时 | 宿主 |
+| settings | 浏览器 Profile 默认值与设置往返、技能禁用去重 | 宿主 |
 | conflict / rollback | 并发保存冲突、拒绝过期恢复、保留无关新增文件、恢复前自动备份 | 宿主 |
+| sheets | XLSX 多工作表/截断、XLS BIFF8、示例夹具预览 | 宿主 |
 | paths / plain | 中文、空格、长路径、只读预览边界和无 Git 状态 | 宿主 |
+| features | Profile 清理保护、SVG/Mermaid/XLSX 预览判定、Claude 技能扫描导入与开关 | 宿主 |
 | session / runtime | 真实服务启动、消息、附件、分叉、压缩、审批、事件流与重启 | 宿主与内核 |
 
 ## 如何解读结果

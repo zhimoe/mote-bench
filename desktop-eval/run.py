@@ -23,14 +23,21 @@ UI = {
     "approval": "待审批时切换标签并拒绝",
     "long": "长中文代码输入、滚动与压缩",
     "artifact": "发布、预览、另存、内容比对",
+    "preview": "表格/SVG/Mermaid/HTML 预览（附件、文件与产物）",
+    "skills": "技能斜杠排序、绑定发送、禁用持久化与 Claude 导入",
+    "browser": "持久化 Chrome Profile 设置、重载恢复与清除登录态",
+    "actions": "Diff、编辑器行与终端报错一键带入对话",
 }
 HOST = {
     "provider": ("./internal/moteconfig", ["TestProviderLifecycle", "TestTestProvider"]),
     "faults": ("./internal/moteconfig", ["TestDesktopProviderFailures"]),
+    "settings": ("./internal/moteconfig", ["TestBrowserProfileAndDisabledSkills"]),
     "conflict": ("./internal/workspace", ["TestSaveFileRevisionAndModes"]),
+    "sheets": ("./internal/workspace", ["TestParseXLSXMultiSheetAndTruncation", "TestParseXLSBIFF8", "TestParseSampleFixtureAndPreview"]),
     "rollback": ("./internal/desktop", ["TestDesktopCheckpointRestore"]),
     "paths": ("./internal/desktop", ["TestDesktopWorkspaceAttachment", "TestReadAttachmentClassifiesFiles"]),
     "plain": ("./internal/desktop", ["TestWorkspaceStatusOutsideGit"]),
+    "features": ("./internal/desktop", ["TestBrowserProfileRemovalGuard", "TestPreviewAttachmentKinds", "TestScanAndImportClaudeSkillsAndToggle"]),
     "session": ("./internal/desktop", ["TestDesktopMoteIntegration"]),
     "runtime": ("./internal/mote", ["TestServeLifecycle", "TestApprovalFlow"]),
 }

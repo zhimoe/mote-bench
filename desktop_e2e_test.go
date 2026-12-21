@@ -26,6 +26,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("MYGO_E2E") != "1" {
 		os.Exit(m.Run())
 	}
+	// The compiled eval binary lives outside go-build, so point MyGo at the
+	// repository resources directory the way `go run` and `go test` do.
+	if wd, err := os.Getwd(); err == nil {
+		res := filepath.Join(wd, "resources")
+		if info, statErr := os.Stat(res); statErr == nil && info.IsDir() {
+			mygo.App.SetPath(mygo.PathResources, res)
+		}
+	}
 	code := make(chan int, 1)
 	mygo.App.WhenReady(func() {
 		go func() {
@@ -64,6 +72,19 @@ func TestMain(m *testing.M) {
 	check(os.Setenv("MOTE_CONFIG_DIR", cfgDir))
 	check(os.Setenv("MOTE_DATA_DIR", dataDir))
 	check(os.Setenv("MOCK_MODEL_KEY", "test-key"))
+	// Keep Claude skill scanning isolated from the developer machine.
+	check(os.Setenv("MOTE_CLAUDE_SKILLS_DIR", filepath.Join(dir, "claude-skills")))
+	if scenario == "skills" {
+		for _, skill := range []struct{ dir, name, desc, body string }{
+			{"claude-import", "claude-import", "Imported from Claude Code", "Claude import body"},
+			{"code-review", "code-review", "Conflicting Claude copy", "Conflicting body"},
+		} {
+			skillDir := filepath.Join(dir, "claude-skills", skill.dir)
+			check(os.MkdirAll(skillDir, 0o700))
+			content := "---\nname: " + skill.name + "\ndescription: " + skill.desc + "\n---\n\n" + skill.body + "\n"
+			check(os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o600))
+		}
+	}
 	if os.Getenv("MOTE_E2E_BUNDLED") == "1" {
 		check(os.Unsetenv("MOTE_BENCH_MOTE"))
 	} else {
