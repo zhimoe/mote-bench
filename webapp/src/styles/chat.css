@@ -1472,6 +1472,111 @@
   transition: opacity 140ms ease;
 }
 
+.mem-feedback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mem-feedback-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  width: fit-content;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+}
+
+.mem-feedback-pill.is-forgotten {
+  opacity: 0.6;
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.mem-feedback-pill.is-forgotten .mem-feedback-text {
+  text-decoration: line-through;
+}
+
+.mem-feedback-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.mem-feedback-label {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mem-feedback-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.mem-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.mem-feedback-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.mem-feedback-input {
+  flex: 1;
+  min-width: 160px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.mem-feedback-btn {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mem-feedback-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.mem-feedback-btn.primary {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.mem-feedback-btn.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
 .assistant-turn:hover .assistant-actions,
 .assistant-actions:focus-within {
   opacity: 1;

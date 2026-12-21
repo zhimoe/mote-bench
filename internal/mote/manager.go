@@ -689,13 +689,19 @@ func startServer(ctx context.Context, dir string, info BinaryInfo, extraEnv func
 }
 
 // mergeEnv appends extra KEY=VALUE pairs, replacing existing keys in place so
-// overrides such as PATH take effect deterministically.
+// overrides such as PATH take effect deterministically (case-insensitively on Windows).
 func mergeEnv(base, extra []string) []string {
+	norm := func(k string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToUpper(k)
+		}
+		return k
+	}
 	out := make([]string, 0, len(base)+len(extra))
 	index := make(map[string]int, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		index[key] = len(out)
+		index[norm(key)] = len(out)
 		out = append(out, entry)
 	}
 	for _, entry := range extra {
@@ -703,10 +709,11 @@ func mergeEnv(base, extra []string) []string {
 		if !ok || key == "" {
 			continue
 		}
-		if i, exists := index[key]; exists {
+		nk := norm(key)
+		if i, exists := index[nk]; exists {
 			out[i] = entry
 		} else {
-			index[key] = len(out)
+			index[nk] = len(out)
 			out = append(out, entry)
 		}
 	}

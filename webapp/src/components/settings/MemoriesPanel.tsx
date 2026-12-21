@@ -26,12 +26,42 @@ function errMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+const IMPORTANCE_OPTIONS = [
+  { value: 3, label: "高（核心网址 / 常用系统）" },
+  { value: 2, label: "中（常用偏好 / 习惯）" },
+  { value: 1, label: "低（补充说明）" },
+];
+
+const CATEGORY_OPTIONS = [
+  { value: "url", label: "常用网址" },
+  { value: "preference", label: "个人偏好" },
+  { value: "workflow", label: "工作流程" },
+  { value: "fact", label: "基础信息" },
+];
+
+function importanceMeta(imp?: number): { label: string; cls: string } {
+  if ((imp ?? 2) >= 3) return { label: "高重要度", cls: "badge-accent" };
+  if (imp === 1) return { label: "低重要度", cls: "badge-plain" };
+  return { label: "中重要度", cls: "badge-plain" };
+}
+
+function categoryLabel(cat?: string): string {
+  return CATEGORY_OPTIONS.find((c) => c.value === cat)?.label ?? "基础信息";
+}
+
 export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
   const [memories, setMemories] = useState<Memory[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id?: string; text: string; enabled: boolean } | null>(null);
+  const [editing, setEditing] = useState<{
+    id?: string;
+    text: string;
+    category: string;
+    importance: number;
+    enabled: boolean;
+    source?: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async (silent = false) => {
@@ -59,7 +89,14 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
     if (!text) return;
     setSaving(true);
     try {
-      await call("SaveMemory", { id: editing.id || "", text, enabled: editing.enabled });
+      await call("SaveMemory", {
+        id: editing.id || "",
+        text,
+        category: editing.category,
+        importance: editing.importance,
+        enabled: editing.enabled,
+        source: editing.source,
+      });
       toast(editing.id ? "记忆已更新" : "记忆已添加", "success");
       setEditing(null);
       await load(true);
@@ -111,20 +148,23 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
     <div className="sp-panel memories-panel">
       <div className="sp-toolbar">
         <p className="sp-toolbar-desc">
-          记忆会以受管区块写入全局规则文件并注入 Mote 的系统提示，让偏好与约定在之后的所有会话中持续生效。
+          极简个人记忆按重要度排序并实时注入每轮对话。Mote 也会在对话中自动记住你提到的常用邮箱、OA 网址与偏好，新开会话无需重复说明。
         </p>
         <div className="sp-toolbar-actions">
           <Button variant="ghost" onClick={() => void load()} disabled={loading}>
             <RefreshCw className={loading ? "sp-spin" : undefined} /> 刷新
           </Button>
-          <Button variant="primary" onClick={() => setEditing({ text: "", enabled: true })}>
+          <Button
+            variant="primary"
+            onClick={() => setEditing({ text: "", category: "url", importance: 3, enabled: true })}
+          >
             <Plus /> 新建记忆
           </Button>
         </div>
       </div>
 
       <Hint tone="accent">
-        记忆仅追加到全局 AGENTS.md 的受管区块中，不会改动你在“规则”页手动编辑的内容；修改后活动工作区会重新加载。
+        记忆保存在全局 memories.json 中并按重要度实时生效（无需重启工作区）。系统会拒绝保存密码、Token 或验证码等敏感凭据。
       </Hint>
 
       {editing && (
@@ -146,9 +186,39 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
             rows={3}
             autoFocus
             value={editing.text}
-            placeholder="例如：提交前总是运行 go test ./...；回答使用简体中文…"
+            placeholder="例如：公司邮箱地址：https://mail.company.com；回答使用简体中文…"
             onChange={(e) => setEditing({ ...editing, text: e.target.value })}
           />
+          <div className="ext-form-grid" style={{ marginTop: 10 }}>
+            <label className="sp-field">
+              <span className="sp-field-label">重要度</span>
+              <select
+                className="select"
+                value={editing.importance}
+                onChange={(e) => setEditing({ ...editing, importance: Number(e.target.value) })}
+              >
+                {IMPORTANCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="sp-field">
+              <span className="sp-field-label">分类</span>
+              <select
+                className="select"
+                value={editing.category}
+                onChange={(e) => setEditing({ ...editing, category: e.target.value })}
+              >
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="memory-editor-foot">
             <div className="sp-toggle-row memory-enable-row">
               <div className="sp-toggle-text">
@@ -182,7 +252,10 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
             title="尚无记忆"
             description="添加你的编码偏好、项目约定或常用流程，Mote 会在之后的会话中自动遵循。"
             action={
-              <Button variant="primary" onClick={() => setEditing({ text: "", enabled: true })}>
+              <Button
+                variant="primary"
+                onClick={() => setEditing({ text: "", category: "url", importance: 3, enabled: true })}
+              >
                 <Plus /> 新建记忆
               </Button>
             }
@@ -194,7 +267,9 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
             共 {list.length} 条 · 已启用 {activeCount} 条
           </div>
           <div className="memory-list">
-            {list.map((mem) => (
+            {list.map((mem) => {
+              const imp = importanceMeta(mem.importance);
+              return (
               <article key={mem.id} className={cx("sp-card memory-card", !mem.enabled && "is-disabled")}>
                 <div className="memory-card-main">
                   <div className="memory-card-text selectable">{mem.text}</div>
@@ -202,6 +277,9 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
                     <span className={cx("badge", mem.enabled ? "badge-green" : "badge-plain")}>
                       {mem.enabled ? "已启用" : "已停用"}
                     </span>
+                    <span className={cx("badge", imp.cls)}>{imp.label}</span>
+                    <span className="badge badge-plain">{categoryLabel(mem.category)}</span>
+                    {mem.source === "agent" ? <span className="badge badge-plain">自动记忆</span> : null}
                     {mem.updatedAt ? <span>{relativeTime(mem.updatedAt)}</span> : null}
                   </div>
                 </div>
@@ -215,7 +293,16 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
                   <IconButton
                     label="编辑记忆"
                     disabled={Boolean(busy)}
-                    onClick={() => setEditing({ id: mem.id, text: mem.text, enabled: mem.enabled })}
+                    onClick={() =>
+                      setEditing({
+                        id: mem.id,
+                        text: mem.text,
+                        category: mem.category || "fact",
+                        importance: mem.importance || 2,
+                        enabled: mem.enabled,
+                        source: mem.source,
+                      })
+                    }
                   >
                     <Pencil />
                   </IconButton>
@@ -229,7 +316,8 @@ export function MemoriesPanel({ dir: _dir }: { dir: string }): JSX.Element {
                   </IconButton>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         </>
       )}

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Braces,
+  Brain,
   CheckCircle2,
   ChevronRight,
   CircleSlash,
@@ -12,6 +13,7 @@ import {
   FolderSearch,
   GitBranch,
   Globe,
+  History,
   ListChecks,
   MessageCircleQuestion,
   Package,
@@ -54,6 +56,8 @@ function toolIcon(name: string): React.ReactNode {
   if (name === "tool_search") return <Wrench size={15} />;
   if (name === "codemode") return <Braces size={15} />;
   if (name === "ask_question") return <MessageCircleQuestion size={15} />;
+  if (name === "memory") return <Brain size={15} />;
+  if (name === "search_sessions") return <History size={15} />;
   if (name.startsWith("git_")) return <GitBranch size={15} />;
   return <Sparkles size={15} />;
 }

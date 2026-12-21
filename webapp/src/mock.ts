@@ -351,9 +351,11 @@ let runtimeSettings: T.RuntimeSettings = {
   webSearchProvider: "duckduckgo",
   webBrowserEnabled: true,
   webBrowserBinary: "agent-browser",
-  webBrowserHeaded: false,
+  webBrowserHeaded: true,
   webBrowserPersistProfile: true,
   webBrowserProfileDir: "",
+  webBrowserAutoConnect: false,
+  webBrowserCdp: "",
   pluginsEnabled: true,
 };
 
@@ -463,6 +465,21 @@ const handlers: Record<string, Handler> = {
     doctor: { workspace: DIR, trusted_workspace: true, provider: "deepseek", model: "deepseek-flash", api_key_configured: true, approval_mode: "auto", sandbox: { os: "darwin", backend: "seatbelt", available: true, mode: "workspace-write" }, browser_available: true, browser_path: "/usr/local/bin/agent-browser", files_enabled: true, active_tools: 24, deferred_tools: 9, skills_count: 4, plugins: [{ name: "guard", path: "~/.config/mote/plugins/guard.js", tools: ["secret_scan"], hooks: ["user_prompt", "tool_call"], commands: ["/guard"] }], mcp_servers: mcpServers.map((m) => ({ name: m.name, transport: m.transport, connected: m.connected, tool_count: m.toolCount, error: m.statusError })) },
   }),
   Diagnostics: () => ({ os: "darwin/arm64", git: "git version 2.51.0", mote: "2.2.0", moteSource: "bundled", provider: "deepseek", model: "deepseek-flash", apiKeyConfigured: true, approvalMode: runtimeSettings.permissionsMode, sandboxMode: runtimeSettings.sandboxMode, sandboxAvailable: true, activeTools: 24, deferredTools: 9, skills: skills.length, plugins: 1, mcpServers: mcpServers.length, models: providersState.providers.length, chrome: true, workspace: DIR, workspaceTrusted: true, configPath: "~/.config/mote/config.json", configDir: "~/.config/mote", dataDir: "~/.local/share/mote", bundledRuntime: true, bundledVersion: "2.2.0", updates: false, activeWorkspaces: 1 }),
+  RunHealthCheck: (_dir: string, testModel: boolean) => ({
+    checkedAt: Date.now(),
+    okCount: 6,
+    warnCount: 0,
+    errCount: 0,
+    items: [
+      { id: "runtime", title: "Mote 核心运行时", status: "ok" as const, detail: "已就绪（2.2.0 · bundled）" },
+      { id: "model", title: "默认模型与连通性", status: "ok" as const, detail: testModel ? "DeepSeek（deepseek-flash）连通正常 · 210ms" : "DeepSeek（deepseek-flash）凭据已配置" },
+      { id: "chrome", title: "Chrome 与浏览器引擎", status: "ok" as const, detail: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+      { id: "browser_config", title: "浏览器登录态配置", status: "ok" as const, detail: "已启用有头模式 + 独立持久化 Profile（含自动会话恢复）" },
+      { id: "profile_lock", title: "浏览器 Profile 锁状态", status: "ok" as const, detail: "无锁冲突" },
+      { id: "private_net", title: "私有网络与浏览器权限", status: "ok" as const, detail: "已允许访问内网地址与浏览器工具" },
+    ],
+  }),
+  FixHealthIssue: () => "已修复",
   ExportDiagnostics: () => "/Users/demo/Desktop/mote-bench-diagnostics.zip",
   InstallMote: () => handlers.MoteStatus(),
   RefreshMote: () => handlers.MoteStatus(),
@@ -764,6 +781,8 @@ const handlers: Record<string, Handler> = {
     return { name: "commands-spec.json", binary: false, truncated: false, size: 642, text: JSON.stringify({ shortcut: "Mod+K", groups: ["commands", "sessions", "files"], maxResults: 24, recencyWeight: 0.35, keyboard: { navigate: ["ArrowUp", "ArrowDown"], select: "Enter", close: "Escape" } }, null, 2) };
   },
   SaveArtifact: () => "/Users/demo/Downloads/artifact",
+  OpenArtifact: (_dir: string, _id: string, _artifactId: string, name: string) => `/Users/demo/workspace/${name || "artifact"}`,
+  RevealArtifact: (_dir: string, _id: string, _artifactId: string, name: string) => `/Users/demo/workspace/${name || "artifact"}`,
   PickImages: () => [],
   PickAttachments: () => [
     { name: "design-review.pdf", mimeType: "application/pdf", size: 1843200, path: "/Users/demo/Documents/design-review.pdf", image: false },
@@ -1129,6 +1148,8 @@ const handlers: Record<string, Handler> = {
     enabled: runtimeSettings.webBrowserEnabled,
     headed: runtimeSettings.webBrowserHeaded,
     persistProfile: runtimeSettings.webBrowserPersistProfile,
+    autoConnect: runtimeSettings.webBrowserAutoConnect,
+    cdp: runtimeSettings.webBrowserCdp,
     profileDir: runtimeSettings.webBrowserProfileDir || "~/.local/share/mote/browser-profile",
     profileExists: true,
     profileSizeBytes: 12 * 1024 * 1024,

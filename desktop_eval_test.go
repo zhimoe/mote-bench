@@ -398,12 +398,12 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		wait(`(()=>{const list=document.querySelector(".composer-mention-list");if(!list)return false;return list.innerText.includes("aaa-extra") && !list.innerText.includes("code-review")})()`, "disabled skill hidden from composer")
 	case "browser":
 		eval(`void (async()=>{window.__b0=await window.mygo.call("Desktop.BrowserStatus")})().catch(e=>document.body.append(String(e)))`)
-		wait(`window.__b0 && window.__b0.persistProfile===true && window.__b0.headed===false && String(window.__b0.profileDir).includes("browser-profile")`, "browser defaults")
+		wait(`window.__b0 && window.__b0.persistProfile===true && window.__b0.headed===true && String(window.__b0.profileDir).includes("browser-profile")`, "browser defaults")
 		eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`)
 		wait(`!!document.querySelector(".settings-nav-item")`, "settings modal")
 		eval(`Array.from(document.querySelectorAll(".settings-nav-item")).find(b=>b.textContent.includes("扩展"))?.click()`)
 		wait(`!!document.querySelector(".ext-panel .ext-profile-path")`, "extensions panel")
-		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="true" && document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="false"`, "browser toggles")
+		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="true" && document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="true"`, "browser toggles")
 		custom := filepath.Join(filepath.Dir(ws), "custom-browser-profile")
 		eval(`document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]').click()`)
 		eval(`document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]').click()`)
@@ -413,7 +413,7 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		eval(`Array.from(document.querySelectorAll(".ext-panel .sp-card-foot button")).find(b=>b.innerText.includes("保存更改"))?.click()`)
 		wait(fmt.Sprintf(`document.querySelector(".ext-panel .ext-profile-path")?.innerText.trim()===%q && !document.querySelector(".ext-panel .sp-dirty")`, custom), "browser settings saved")
 		eval(`void (async()=>{const s=await window.mygo.call("Desktop.ReadSettings");const b=await window.mygo.call("Desktop.BrowserStatus");window.__b1={headed:s.webBrowserHeaded,persist:s.webBrowserPersistProfile,dir:s.webBrowserProfileDir,profileDir:b.profileDir}})().catch(e=>document.body.append(String(e)))`)
-		wait(fmt.Sprintf(`window.__b1 && window.__b1.headed===true && window.__b1.persist===false && window.__b1.dir===%q && window.__b1.profileDir===%q`, custom, custom), "browser settings persisted")
+		wait(fmt.Sprintf(`window.__b1 && window.__b1.headed===false && window.__b1.persist===false && window.__b1.dir===%q && window.__b1.profileDir===%q`, custom, custom), "browser settings persisted")
 		eval(fmt.Sprintf(`(()=>{const el=document.querySelector(".ext-profile-box .ext-login-url");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"ftp://invalid");el.dispatchEvent(new Event("input",{bubbles:true}))})()`))
 		wait(`document.querySelector(".ext-login-url")?.value==="ftp://invalid"`, "invalid login url")
 		eval(`Array.from(document.querySelectorAll(".ext-profile-actions button")).find(b=>b.innerText.includes("打开工作台 Chrome"))?.click()`)
@@ -424,7 +424,7 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		wait(`!!document.querySelector(".settings-nav-item")`, "settings modal after reload")
 		eval(`Array.from(document.querySelectorAll(".settings-nav-item")).find(b=>b.textContent.includes("扩展"))?.click()`)
 		wait(fmt.Sprintf(`document.querySelector(".ext-panel .ext-profile-path")?.innerText.trim()===%q`, custom), "custom profile path restored")
-		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="true" && document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="false"`, "browser toggles restored")
+		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="false" && document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="false"`, "browser toggles restored")
 		// Clear removes a populated profile directory and refuses unsafe targets (covered by host test).
 		if err := os.MkdirAll(filepath.Join(custom, "Default"), 0700); err != nil {
 			t.Fatal(err)

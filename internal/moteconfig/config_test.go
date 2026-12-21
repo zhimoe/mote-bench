@@ -319,12 +319,14 @@ func TestBrowserProfileAndDisabledSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !settings.WebBrowserPersistProfile || settings.WebBrowserHeaded {
+	if !settings.WebBrowserPersistProfile || !settings.WebBrowserHeaded || settings.WebBrowserAutoConnect || settings.WebBrowserCDP != "" {
 		t.Fatalf("unexpected defaults: %+v", settings)
 	}
-	settings.WebBrowserHeaded = true
+	settings.WebBrowserHeaded = false
 	settings.WebBrowserPersistProfile = false
 	settings.WebBrowserProfileDir = "~/my-chrome"
+	settings.WebBrowserAutoConnect = true
+	settings.WebBrowserCDP = "9222"
 	if err := s.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +334,7 @@ func TestBrowserProfileAndDisabledSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.WebBrowserHeaded || got.WebBrowserPersistProfile || got.WebBrowserProfileDir != "~/my-chrome" {
+	if got.WebBrowserHeaded || got.WebBrowserPersistProfile || got.WebBrowserProfileDir != "~/my-chrome" || !got.WebBrowserAutoConnect || got.WebBrowserCDP != "9222" {
 		t.Fatalf("browser settings round-trip failed: %+v", got)
 	}
 

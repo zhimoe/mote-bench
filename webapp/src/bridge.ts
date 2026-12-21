@@ -62,6 +62,8 @@ export interface DesktopApi {
   // runtime
   MoteStatus(dir: string): Promise<T.MoteState>;
   Diagnostics(dir: string): Promise<T.Diagnostics>;
+  RunHealthCheck(dir: string, testModel: boolean): Promise<T.HealthReport>;
+  FixHealthIssue(action: string): Promise<string>;
   ExportDiagnostics(dir: string): Promise<string>;
   InstallMote(): Promise<T.MoteState>;
   RefreshMote(): Promise<T.MoteState>;
@@ -119,6 +121,8 @@ export interface DesktopApi {
   WorkspaceAttachmentPreview(dir: string, path: string): Promise<T.ArtifactPreview>;
   ArtifactPreview(dir: string, id: string, artifactId: string): Promise<T.ArtifactPreview>;
   SaveArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
+  OpenArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
+  RevealArtifact(dir: string, id: string, artifactId: string, name: string): Promise<string>;
   PickImages(dir: string): Promise<T.ImageAttachment[]>;
   FileToImageAttachment(path: string): Promise<T.ImageAttachment>;
   PickAttachments(dir: string): Promise<T.PickedAttachment[]>;

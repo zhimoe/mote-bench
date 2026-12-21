@@ -530,6 +530,8 @@ export interface RuntimeSettings {
   webBrowserHeaded: boolean;
   webBrowserPersistProfile: boolean;
   webBrowserProfileDir: string;
+  webBrowserAutoConnect?: boolean;
+  webBrowserCdp?: string;
   pluginsEnabled: boolean;
 }
 
@@ -630,7 +632,10 @@ export interface CustomCommandView {
 export interface Memory {
   id: string;
   text: string;
+  category?: string;
+  importance?: number;
   enabled: boolean;
+  source?: string;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -643,9 +648,28 @@ export interface BrowserStatus {
   enabled: boolean;
   headed: boolean;
   persistProfile: boolean;
+  autoConnect?: boolean;
+  cdp?: string;
   profileDir: string;
   profileExists: boolean;
   profileSizeBytes: number;
+}
+
+export interface HealthCheckItem {
+  id: string;
+  title: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+  fixAction?: string;
+  fixLabel?: string;
+}
+
+export interface HealthReport {
+  checkedAt: number;
+  okCount: number;
+  warnCount: number;
+  errCount: number;
+  items: HealthCheckItem[];
 }
 
 export interface Diagnostics {

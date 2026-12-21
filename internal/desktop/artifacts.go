@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"os"
@@ -256,4 +258,115 @@ func (d *Desktop) SaveArtifact(ctx context.Context, dir, id, artifactID, name st
 	}
 	d.record(dir, id, "artifact.download", artifactID, nil)
 	return path, nil
+}
+
+func isUnsafeDirectOpenExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".scr", ".pif", ".hta", ".cpl", ".reg", ".sh", ".command", ".app", ".dmg", ".pkg":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeArtifactSegment(raw, fallback string) string {
+	cleaned := strings.TrimSpace(filepath.Base(strings.ReplaceAll(raw, `\`, "/")))
+	cleaned = strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			return -1
+		case strings.ContainsRune(`<>:"/\|?*`, r):
+			return '_'
+		default:
+			return r
+		}
+	}, cleaned)
+	cleaned = strings.Trim(cleaned, ". ")
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return fallback
+	}
+	return cleaned
+}
+
+func (d *Desktop) resolveArtifactLocalFile(ctx context.Context, dir, id, artifactID, name string) (string, error) {
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	var matched *mote.Artifact
+	if items, aerr := srv.Client().Artifacts(ctx, id); aerr == nil {
+		for i := range items {
+			if items[i].ID == artifactID {
+				matched = &items[i]
+				break
+			}
+		}
+	}
+	// Prefer the live workspace file when the artifact still exists there so
+	// opening or revealing points directly to the user's real workspace path.
+	if matched != nil && strings.TrimSpace(matched.Path) != "" && d.folders != nil {
+		if real, rerr := d.folders.Resolve(dir, matched.Path); rerr == nil {
+			if info, serr := os.Stat(real); serr == nil && info.Mode().IsRegular() {
+				return real, nil
+			}
+		}
+	}
+	data, disposition, err := srv.Client().ArtifactBytes(ctx, id, artifactID)
+	if err != nil {
+		return "", err
+	}
+	fileName := strings.TrimSpace(name)
+	if fileName == "" && matched != nil {
+		fileName = strings.TrimSpace(matched.Name)
+	}
+	if fileName == "" {
+		if _, params, perr := mime.ParseMediaType(disposition); perr == nil {
+			fileName = strings.TrimSpace(params["filename"])
+		}
+	}
+	safeName := sanitizeArtifactSegment(fileName, "artifact")
+	baseDir := cmp.Or(strings.TrimSpace(d.dataDir), os.TempDir())
+	stageDir := filepath.Join(
+		baseDir,
+		"artifact-open",
+		sanitizeArtifactSegment(id, "session"),
+		sanitizeArtifactSegment(artifactID, "item"),
+	)
+	if err := os.MkdirAll(stageDir, 0o700); err != nil {
+		return "", err
+	}
+	target := filepath.Join(stageDir, safeName)
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+// OpenArtifact opens an artifact with the OS default application (browser,
+// PDF reader, Markdown editor, Office, etc.).
+func (d *Desktop) OpenArtifact(ctx context.Context, dir, id, artifactID, name string) (string, error) {
+	target, err := d.resolveArtifactLocalFile(ctx, dir, id, artifactID, name)
+	if err != nil {
+		return "", err
+	}
+	if isUnsafeDirectOpenExt(target) {
+		return "", fmt.Errorf("出于安全保护，不支持直接运行 %s 文件，请使用「在文件管理器中显示」查看", filepath.Ext(target))
+	}
+	if err := mygo.Shell.OpenPath(target); err != nil {
+		return "", err
+	}
+	d.record(dir, id, "artifact.open", artifactID, nil)
+	return target, nil
+}
+
+// RevealArtifact opens the system file manager (Finder / Explorer) with the
+// artifact selected.
+func (d *Desktop) RevealArtifact(ctx context.Context, dir, id, artifactID, name string) (string, error) {
+	target, err := d.resolveArtifactLocalFile(ctx, dir, id, artifactID, name)
+	if err != nil {
+		return "", err
+	}
+	mygo.Shell.ShowItemInFolder(target)
+	d.record(dir, id, "artifact.reveal", artifactID, nil)
+	return target, nil
 }

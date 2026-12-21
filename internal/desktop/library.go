@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -923,14 +924,59 @@ func (d *Desktop) SaveGlobalRules(ctx context.Context, text string) error {
 
 // --- memories (managed memories injected into the global rules file) --------
 
-// Memory is one durable instruction that MoteBench appends to the global rules
-// so every workspace inherits it.
+// Memory is one durable personal memory stored in memories.json and injected
+// dynamically by Mote (ranked by importance) across all sessions.
 type Memory struct {
-	ID        string `json:"id"`
-	Text      string `json:"text"`
-	Enabled   bool   `json:"enabled"`
-	CreatedAt int64  `json:"createdAt,omitempty"`
-	UpdatedAt int64  `json:"updatedAt,omitempty"`
+	ID         string `json:"id"`
+	Text       string `json:"text"`
+	Category   string `json:"category,omitempty"`
+	Importance int    `json:"importance,omitzero"`
+	Enabled    bool   `json:"enabled"`
+	Source     string `json:"source,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+	UpdatedAt  int64  `json:"updatedAt,omitempty"`
+}
+
+func effectiveMemoryImportance(v int) int {
+	switch {
+	case v >= 3:
+		return 3
+	case v == 1:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func normalizeMemoryCategory(cat, text string) string {
+	switch strings.ToLower(strings.TrimSpace(cat)) {
+	case "url":
+		return "url"
+	case "preference":
+		return "preference"
+	case "workflow":
+		return "workflow"
+	case "fact":
+		return "fact"
+	default:
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "http://") || strings.Contains(lower, "https://") {
+			return "url"
+		}
+		return "fact"
+	}
+}
+
+func sortMemories(list []Memory) {
+	slices.SortStableFunc(list, func(a, b Memory) int {
+		if c := cmp.Compare(effectiveMemoryImportance(b.Importance), effectiveMemoryImportance(a.Importance)); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.UpdatedAt, a.UpdatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
 }
 
 func memoriesPath() string { return filepath.Join(moteconfig.ConfigDir(), "memories.json") }
@@ -1018,9 +1064,18 @@ func (d *Desktop) syncMemoriesToRules(list []Memory) error {
 	return d.ensureSystemPromptFile(target)
 }
 
-// Memories lists all managed memories.
+// Memories lists all managed memories ranked by importance.
 func (d *Desktop) Memories() ([]Memory, error) {
-	return d.readMemories()
+	list, err := d.readMemories()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].Category = normalizeMemoryCategory(list[i].Category, list[i].Text)
+		list[i].Importance = effectiveMemoryImportance(list[i].Importance)
+	}
+	sortMemories(list)
+	return list, nil
 }
 
 // SaveMemory creates or updates a memory and syncs it into global rules.
@@ -1029,6 +1084,15 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 	if mem.Text == "" {
 		return Memory{}, errors.New("memory text is empty")
 	}
+	mem.Category = normalizeMemoryCategory(mem.Category, mem.Text)
+	if mem.Importance <= 0 {
+		if mem.Category == "url" {
+			mem.Importance = 3
+		} else {
+			mem.Importance = 2
+		}
+	}
+	mem.Importance = effectiveMemoryImportance(mem.Importance)
 	list, err := d.readMemories()
 	if err != nil {
 		return Memory{}, err
@@ -1045,14 +1109,21 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 			if list[i].CreatedAt != 0 {
 				mem.CreatedAt = list[i].CreatedAt
 			}
+			if strings.TrimSpace(mem.Source) == "" {
+				mem.Source = cmp.Or(list[i].Source, "user")
+			}
 			list[i] = mem
 			found = true
 			break
 		}
 	}
 	if !found {
+		if strings.TrimSpace(mem.Source) == "" {
+			mem.Source = "user"
+		}
 		list = append(list, mem)
 	}
+	sortMemories(list)
 	if err := d.writeMemories(list); err != nil {
 		return Memory{}, err
 	}
@@ -1060,9 +1131,6 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 		return Memory{}, err
 	}
 	d.record("", "", "memory.save", mem.ID, nil)
-	if d.mote != nil {
-		d.mote.CloseAll()
-	}
 	return mem, nil
 }
 
@@ -1088,9 +1156,6 @@ func (d *Desktop) DeleteMemory(id string) error {
 		return err
 	}
 	d.record("", "", "memory.delete", id, nil)
-	if d.mote != nil {
-		d.mote.CloseAll()
-	}
 	return nil
 }
 

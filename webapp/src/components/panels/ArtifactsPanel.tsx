@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import {
   Download,
+  ExternalLink,
   Eye,
   File,
   FileArchive,
@@ -9,6 +10,7 @@ import {
   FileJson,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Package,
   PackageOpen,
   RefreshCw,
@@ -30,7 +32,6 @@ import {
 } from "../ui";
 import { cx, formatBytes, relativeTime } from "../../lib/format";
 import {
-  CopyButton,
   PanelLoading,
   PanelToolbar,
   PaneError,
@@ -130,6 +131,8 @@ export function ArtifactsPanel({
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [revealingId, setRevealingId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<"output" | "input">("output");
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -265,6 +268,40 @@ export function ArtifactsPanel({
       toastError(e, "无法保存产物");
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const openArtifact = async (a: Artifact) => {
+    if (!session || openingId) return;
+    setOpeningId(a.id);
+    try {
+      await call("OpenArtifact", dir, session.id, a.id, a.name);
+    } catch (e) {
+      toastError(e, "无法用本地应用打开产物");
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const revealArtifact = async (a: Artifact) => {
+    if (!session || revealingId) return;
+    setRevealingId(a.id);
+    try {
+      await call("RevealArtifact", dir, session.id, a.id, a.name);
+    } catch (e) {
+      toastError(e, "无法在文件管理器中显示");
+    } finally {
+      setRevealingId(null);
+    }
+  };
+
+  const copyArtifactPath = async (a: Artifact) => {
+    if (!a.path) return;
+    try {
+      await navigator.clipboard.writeText(a.path);
+      toast("已复制产物路径", "success", 1800);
+    } catch {
+      toastError("无法复制产物路径");
     }
   };
 
@@ -416,7 +453,14 @@ export function ArtifactsPanel({
                 >
                   <ArtifactGlyph name={a.name} />
                   <div className="art-card-main">
-                    <span className="art-card-name truncate" title={a.name}>
+                    <span
+                      className="art-card-name truncate"
+                      title={`${a.name}（单击预览，双击复制路径）`}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        void copyArtifactPath(a);
+                      }}
+                    >
                       {a.name}
                     </span>
                     <div className="art-card-meta">
@@ -436,21 +480,20 @@ export function ArtifactsPanel({
                   <div className="art-card-actions" onClick={(e) => e.stopPropagation()}>
                     <IconButton
                       size="sm"
-                      label="预览产物"
-                      active={isSel}
-                      onClick={() => void selectArtifact(a)}
+                      label="用本地应用打开"
+                      disabled={openingId === a.id}
+                      onClick={() => void openArtifact(a)}
                     >
-                      <Eye size={14} />
+                      {openingId === a.id ? <Spinner /> : <ExternalLink size={14} />}
                     </IconButton>
                     <IconButton
                       size="sm"
-                      label="保存产物"
-                      disabled={savingId === a.id}
-                      onClick={() => void saveArtifact(a)}
+                      label="在文件管理器中显示"
+                      disabled={revealingId === a.id}
+                      onClick={() => void revealArtifact(a)}
                     >
-                      {savingId === a.id ? <Spinner /> : <Download size={14} />}
+                      {revealingId === a.id ? <Spinner /> : <FolderOpen size={14} />}
                     </IconButton>
-                    <CopyButton text={a.path} label="复制产物路径" toastLabel="产物路径" />
                   </div>
                 </div>
               );
@@ -464,24 +507,39 @@ export function ArtifactsPanel({
                 <div className="art-preview-head">
                   <div className="art-preview-title">
                     <ArtifactGlyph name={selectedArtifact.name} size={14} />
-                    <span className="truncate" title={selectedArtifact.name}>
+                    <span
+                      className="truncate"
+                      title={`${selectedArtifact.name}（双击复制路径）`}
+                      onDoubleClick={() => void copyArtifactPath(selectedArtifact)}
+                    >
                       {selectedArtifact.name}
                     </span>
                   </div>
                   <div className="art-preview-actions">
                     <IconButton
                       size="sm"
-                      label="保存产物"
+                      label="用本地应用打开"
+                      disabled={openingId === selectedArtifact.id}
+                      onClick={() => void openArtifact(selectedArtifact)}
+                    >
+                      {openingId === selectedArtifact.id ? <Spinner /> : <ExternalLink size={14} />}
+                    </IconButton>
+                    <IconButton
+                      size="sm"
+                      label="在文件管理器中显示"
+                      disabled={revealingId === selectedArtifact.id}
+                      onClick={() => void revealArtifact(selectedArtifact)}
+                    >
+                      {revealingId === selectedArtifact.id ? <Spinner /> : <FolderOpen size={14} />}
+                    </IconButton>
+                    <IconButton
+                      size="sm"
+                      label="另存为"
                       disabled={savingId === selectedArtifact.id}
                       onClick={() => void saveArtifact(selectedArtifact)}
                     >
                       {savingId === selectedArtifact.id ? <Spinner /> : <Download size={14} />}
                     </IconButton>
-                    <CopyButton
-                      text={selectedArtifact.path}
-                      label="复制产物路径"
-                      toastLabel="产物路径"
-                    />
                     <IconButton size="sm" label="关闭预览" onClick={closePreview}>
                       <X size={14} />
                     </IconButton>
@@ -531,12 +589,22 @@ export function ArtifactsPanel({
                     <EmptyState
                       icon={<File size={20} />}
                       title="二进制文件 — 无法预览"
-                      description="保存产物后可使用系统应用打开。"
+                      description="可直接使用本地默认应用打开，或在文件管理器中查看。"
                       action={
-                        <Button size="sm" variant="soft" onClick={() => void saveArtifact(selectedArtifact)}>
-                          <Download size={13} />
-                          保存产物
-                        </Button>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                          <Button size="sm" variant="primary" onClick={() => void openArtifact(selectedArtifact)}>
+                            <ExternalLink size={13} />
+                            本地应用打开
+                          </Button>
+                          <Button size="sm" variant="soft" onClick={() => void revealArtifact(selectedArtifact)}>
+                            <FolderOpen size={13} />
+                            打开所在目录
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => void saveArtifact(selectedArtifact)}>
+                            <Download size={13} />
+                            另存为
+                          </Button>
+                        </div>
                       }
                     />
                   ) : (

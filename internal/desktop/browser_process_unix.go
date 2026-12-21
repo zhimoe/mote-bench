@@ -13,6 +13,8 @@ func startDedicatedProcess(cmd *exec.Cmd) error {
 	return cmd.Start()
 }
 
+func hideHelperConsole(*exec.Cmd) {}
+
 func terminateDedicatedProcess(cmd *exec.Cmd, done <-chan struct{}, timeout time.Duration) {
 	if cmd == nil || cmd.Process == nil {
 		return

@@ -29,7 +29,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { call } from "../../bridge";
-import type { BrowserStatus, Diagnostics, MoteState } from "../../types";
+import type { BrowserStatus, Diagnostics, HealthReport, MoteState } from "../../types";
 import { cx, normalizePermissionMode } from "../../lib/format";
 import { Button, Hint, Spinner, confirmAction, toast, toastError } from "../ui";
 import { PathRow, SettingsSection, Skeleton, copyText, errMessage } from "./shared";
@@ -124,6 +124,9 @@ export function AboutTab({ dir, onDataChanged }: { dir: string; onDataChanged: (
   const [mote, setMote] = useState<MoteState | null>(null);
   const [diag, setDiag] = useState<Diagnostics | null>(null);
   const [browser, setBrowser] = useState<BrowserStatus | null>(null);
+  const [health, setHealth] = useState<HealthReport | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [fixingAction, setFixingAction] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -475,6 +478,49 @@ export function AboutTab({ dir, onDataChanged }: { dir: string; onDataChanged: (
   const available = Boolean(mote?.available);
   const disabledAll = Boolean(busy) || loading;
 
+  const runHealthCheck = useCallback(
+    async (testModel: boolean) => {
+      if (checkingHealth) return;
+      setCheckingHealth(true);
+      try {
+        const res = await call("RunHealthCheck", dir, testModel);
+        setHealth(res);
+        if (testModel) {
+          const issues = (res?.errCount || 0) + (res?.warnCount || 0);
+          if (issues === 0) toast("环境体检全部通过", "success", 2400);
+          else toast(`体检完成：发现 ${issues} 项需要关注`, "info", 2800);
+        }
+      } catch (err) {
+        if (testModel) toastError(err, "环境体检失败");
+      } finally {
+        setCheckingHealth(false);
+      }
+    },
+    [checkingHealth, dir],
+  );
+
+  useEffect(() => {
+    void call("RunHealthCheck", dir, false)
+      .then((res) => setHealth(res))
+      .catch(() => {});
+  }, [dir]);
+
+  const fixIssue = async (action: string) => {
+    if (fixingAction) return;
+    setFixingAction(action);
+    try {
+      const msg = await call("FixHealthIssue", action);
+      toast(msg || "修复完成", "success", 2800);
+      onDataChanged();
+      const res = await call("RunHealthCheck", dir, false);
+      setHealth(res);
+    } catch (err) {
+      toastError(err, "自动修复失败");
+    } finally {
+      setFixingAction(null);
+    }
+  };
+
   return (
     <>
       {loadError && (
@@ -485,6 +531,92 @@ export function AboutTab({ dir, onDataChanged }: { dir: string; onDataChanged: (
           </Button>
         </div>
       )}
+
+      <SettingsSection
+        icon={<ShieldCheck />}
+        title="环境一键体检与修复"
+        description="快速检查 Chrome、Profile 锁占用、私有网络权限、运行时与默认模型连通性，发现常见问题可一键修复。"
+        action={
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={checkingHealth || Boolean(fixingAction)}
+            onClick={() => void runHealthCheck(true)}
+          >
+            {checkingHealth ? <Spinner /> : <Activity size={13} />}
+            {checkingHealth ? "体检中…" : "一键体检（含模型测通）"}
+          </Button>
+        }
+      >
+        {!health ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: "var(--muted)", fontSize: 13 }}>
+            <Spinner /> 正在扫描本机环境…
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
+              <span className={cx("badge", health.errCount > 0 ? "badge-red" : health.warnCount > 0 ? "badge-amber" : "badge-green")}>
+                {health.errCount > 0
+                  ? `${health.errCount} 项异常${health.warnCount ? ` · ${health.warnCount} 项警告` : ""}`
+                  : health.warnCount > 0
+                    ? `${health.warnCount} 项建议修复`
+                    : `全部 ${health.okCount} 项正常`}
+              </span>
+            </div>
+            {health.items.map((item) => (
+              <div
+                key={item.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "9px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 500, color: "var(--text)" }}>
+                    <span
+                      className={cx(
+                        "sp-dot",
+                        item.status === "ok" ? "green" : item.status === "warn" ? "amber" : "red",
+                      )}
+                    />
+                    <span>{item.title}</span>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 2,
+                      fontSize: 12,
+                      color: "var(--muted)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={item.detail}
+                  >
+                    {item.detail}
+                  </div>
+                </div>
+                {item.fixAction && (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    disabled={Boolean(fixingAction) || checkingHealth}
+                    onClick={() => void fixIssue(item.fixAction!)}
+                  >
+                    {fixingAction === item.fixAction ? <Spinner /> : <Wrench size={12} />}
+                    {item.fixLabel || "一键修复"}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </SettingsSection>
 
       <div className={cx("about-hero", !available && "unavailable")}>
         <div className="about-hero-glow" aria-hidden="true" />

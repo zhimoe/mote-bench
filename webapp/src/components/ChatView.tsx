@@ -284,6 +284,158 @@ function UserMessage({
   );
 }
 
+interface SavedMemoryPill {
+  id: string;
+  text: string;
+  importance: number;
+  category: string;
+}
+
+const SAVED_MEMORY_RE = /^Saved personal memory\s+(\S+)\s+\[(high|medium|low)\]\[([a-z]+)\]:\s*(.+)$/i;
+
+function extractSavedMemories(items: TurnDisplayItem[]): SavedMemoryPill[] {
+  const map = new Map<string, SavedMemoryPill>();
+  for (const item of items) {
+    if (item.type !== "tool") continue;
+    const t = item.tool;
+    if (t.name !== "memory" || t.status !== "done" || t.isError) continue;
+    const output = (t.content || "").trim();
+    const m = SAVED_MEMORY_RE.exec(output);
+    if (!m) continue;
+    const [, id, impStr, category, text] = m;
+    const importance = impStr.toLowerCase() === "high" ? 3 : impStr.toLowerCase() === "low" ? 1 : 2;
+    map.set(id, { id, text: text.trim(), importance, category: category.toLowerCase() });
+  }
+  return Array.from(map.values());
+}
+
+function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
+  const [entries, setEntries] = useState<Record<string, { text: string; forgotten?: boolean }>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  if (memories.length === 0) return null;
+
+  const startEdit = (mem: SavedMemoryPill) => {
+    setEditingId(mem.id);
+    setDraft(entries[mem.id]?.text ?? mem.text);
+  };
+
+  const commitEdit = async (mem: SavedMemoryPill) => {
+    const nextText = draft.trim();
+    if (!nextText || busyId) return;
+    setBusyId(mem.id);
+    try {
+      await call("SaveMemory", {
+        id: mem.id,
+        text: nextText,
+        category: mem.category,
+        importance: mem.importance,
+        enabled: true,
+        source: "agent",
+      });
+      setEntries((prev) => ({ ...prev, [mem.id]: { text: nextText, forgotten: false } }));
+      setEditingId(null);
+      toast("已更新个人记忆", "success", 1800);
+    } catch (e) {
+      toastError(e, "无法更新记忆");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const forget = async (mem: SavedMemoryPill) => {
+    if (busyId) return;
+    setBusyId(mem.id);
+    try {
+      await call("DeleteMemory", mem.id);
+      setEntries((prev) => ({ ...prev, [mem.id]: { text: prev[mem.id]?.text ?? mem.text, forgotten: true } }));
+      if (editingId === mem.id) setEditingId(null);
+      toast("已忘记该条记忆", "info", 1800);
+    } catch (e) {
+      toastError(e, "无法删除记忆");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="mem-feedback-list" role="status" aria-label="已自动记住的个人记忆">
+      {memories.map((mem) => {
+        const state = entries[mem.id];
+        const currentText = state?.text ?? mem.text;
+        const forgotten = Boolean(state?.forgotten);
+        const isEditing = editingId === mem.id;
+        const busy = busyId === mem.id;
+        return (
+          <div key={mem.id} className={cx("mem-feedback-pill", forgotten && "is-forgotten")}>
+            <Brain size={12} className="mem-feedback-icon" />
+            {isEditing ? (
+              <div className="mem-feedback-edit">
+                <input
+                  className="mem-feedback-input"
+                  value={draft}
+                  autoFocus
+                  disabled={busy}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void commitEdit(mem);
+                    if (e.key === "Escape") setEditingId(null);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="mem-feedback-btn primary"
+                  disabled={busy || !draft.trim()}
+                  onClick={() => void commitEdit(mem)}
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  className="mem-feedback-btn"
+                  disabled={busy}
+                  onClick={() => setEditingId(null)}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <>
+                <span className="mem-feedback-label">{forgotten ? "已忘记：" : "已记住："}</span>
+                <span className="mem-feedback-text" title={currentText}>
+                  {currentText}
+                </span>
+                {!forgotten && (
+                  <span className="mem-feedback-actions">
+                    <button
+                      type="button"
+                      className="mem-feedback-btn"
+                      disabled={busy}
+                      onClick={() => startEdit(mem)}
+                    >
+                      修改
+                    </button>
+                    <button
+                      type="button"
+                      className="mem-feedback-btn danger"
+                      disabled={busy}
+                      onClick={() => void forget(mem)}
+                    >
+                      忘记
+                    </button>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function AssistantTurn({
   items,
   live,
@@ -299,6 +451,7 @@ function AssistantTurn({
   onCopy: () => void;
   onFork?: () => void;
 }) {
+  const savedMemories = useMemo(() => extractSavedMemories(items), [items]);
   if (items.length === 0) return null;
   return (
     <div className={cx("assistant-turn", live && "live")}>
@@ -345,6 +498,7 @@ function AssistantTurn({
             return null;
           })}
         </div>
+        {savedMemories.length > 0 && <MemoryFeedbackStrip memories={savedMemories} />}
         {(!live || !busy) && (
           <div className="assistant-actions">
             <button type="button" className="assistant-action-btn" onClick={onCopy}>

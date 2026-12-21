@@ -32,6 +32,8 @@ export function toolDisplayName(name: string): string {
       tool_search: "查找工具",
       codemode: "代码模式",
       ask_question: "提问",
+      memory: "个人记忆",
+      search_sessions: "检索历史会话",
       git_status: "Git 状态",
       git_diff: "Git 差异",
       git_log: "Git 日志",
@@ -79,6 +81,10 @@ export function toolFocusPhrase(name: string): string {
       return "正在发布产物";
     case "ask_question":
       return "正在向你提问";
+    case "memory":
+      return "正在更新个人记忆";
+    case "search_sessions":
+      return "正在检索历史会话";
     default:
       return `正在调用 ${toolDisplayName(name)}`;
   }

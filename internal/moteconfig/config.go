@@ -857,6 +857,8 @@ type RuntimeSettings struct {
 	WebBrowserHeaded         bool     `json:"webBrowserHeaded"`
 	WebBrowserPersistProfile bool     `json:"webBrowserPersistProfile"`
 	WebBrowserProfileDir     string   `json:"webBrowserProfileDir"`
+	WebBrowserAutoConnect    bool     `json:"webBrowserAutoConnect"`
+	WebBrowserCDP            string   `json:"webBrowserCdp"`
 	PluginsEnabled           bool     `json:"pluginsEnabled"`
 }
 
@@ -922,9 +924,11 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 		WebSearchProvider:        cmp.Or(stringVal(web, "search_provider"), "duckduckgo"),
 		WebBrowserEnabled:        cmp.Or(boolVal(web, "browser_enabled"), true),
 		WebBrowserBinary:         cmp.Or(stringVal(web, "browser_binary"), "agent-browser"),
-		WebBrowserHeaded:         boolVal(web, "browser_headed"),
+		WebBrowserHeaded:         true,
 		WebBrowserPersistProfile: true,
 		WebBrowserProfileDir:     stringVal(web, "browser_profile_dir"),
+		WebBrowserAutoConnect:    boolVal(web, "browser_auto_connect"),
+		WebBrowserCDP:            stringVal(web, "browser_cdp"),
 		PluginsEnabled:           cmp.Or(boolVal(plugins, "enabled"), true),
 	}
 	if _, ok := raw["show_thoughts"]; ok {
@@ -938,6 +942,9 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	}
 	if _, ok := web["browser_enabled"]; ok {
 		out.WebBrowserEnabled = boolVal(web, "browser_enabled")
+	}
+	if _, ok := web["browser_headed"]; ok {
+		out.WebBrowserHeaded = boolVal(web, "browser_headed")
 	}
 	if _, ok := web["browser_persist_profile"]; ok {
 		out.WebBrowserPersistProfile = boolVal(web, "browser_persist_profile")
@@ -1020,6 +1027,16 @@ func (s *Store) SaveSettings(in RuntimeSettings) error {
 		web["browser_profile_dir"] = p
 	} else {
 		delete(web, "browser_profile_dir")
+	}
+	if in.WebBrowserAutoConnect {
+		web["browser_auto_connect"] = true
+	} else {
+		delete(web, "browser_auto_connect")
+	}
+	if cdp := strings.TrimSpace(in.WebBrowserCDP); cdp != "" {
+		web["browser_cdp"] = cdp
+	} else {
+		delete(web, "browser_cdp")
 	}
 	raw["web"] = web
 	plugins, _ := raw["plugins"].(map[string]any)

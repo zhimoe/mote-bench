@@ -44,9 +44,11 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   webSearchProvider: "duckduckgo",
   webBrowserEnabled: true,
   webBrowserBinary: "agent-browser",
-  webBrowserHeaded: false,
+  webBrowserHeaded: true,
   webBrowserPersistProfile: true,
   webBrowserProfileDir: "",
+  webBrowserAutoConnect: false,
+  webBrowserCdp: "",
   pluginsEnabled: true,
 };
 
@@ -153,9 +155,11 @@ function normalizeSettings(raw: Partial<RuntimeSettings> | null | undefined): Ru
     webSearchProvider: str(r.webSearchProvider, "duckduckgo"),
     webBrowserEnabled: bool(r.webBrowserEnabled, true),
     webBrowserBinary: typeof r.webBrowserBinary === "string" ? r.webBrowserBinary : "agent-browser",
-    webBrowserHeaded: bool(r.webBrowserHeaded, false),
+    webBrowserHeaded: bool(r.webBrowserHeaded, true),
     webBrowserPersistProfile: bool(r.webBrowserPersistProfile, true),
     webBrowserProfileDir: typeof r.webBrowserProfileDir === "string" ? r.webBrowserProfileDir : "",
+    webBrowserAutoConnect: bool(r.webBrowserAutoConnect, false),
+    webBrowserCdp: typeof r.webBrowserCdp === "string" ? r.webBrowserCdp : "",
     pluginsEnabled: bool(r.pluginsEnabled, true),
   };
 }

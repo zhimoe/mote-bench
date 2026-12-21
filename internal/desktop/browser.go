@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,6 +33,8 @@ type BrowserStatus struct {
 	Enabled          bool   `json:"enabled"`
 	Headed           bool   `json:"headed"`
 	PersistProfile   bool   `json:"persistProfile"`
+	AutoConnect      bool   `json:"autoConnect"`
+	CDP              string `json:"cdp,omitempty"`
 	ProfileDir       string `json:"profileDir"`
 	ProfileExists    bool   `json:"profileExists"`
 	ProfileSizeBytes int64  `json:"profileSizeBytes"`
@@ -57,6 +61,8 @@ func findChrome() string {
 			candidates = append(candidates,
 				filepath.Join(base, "Google", "Chrome", "Application", "chrome.exe"),
 				filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+				filepath.Join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+				filepath.Join(base, "Chromium", "Application", "chrome.exe"),
 			)
 		}
 	default:
@@ -185,6 +191,18 @@ func isUnsafeProfileRemovalTarget(dir, customConfigured string) bool {
 	return true
 }
 
+// persistentProfileSessionName matches Mote's deterministic agent-browser
+// session name for a persistent Chrome profile so login windows opened from
+// Settings can be reused seamlessly by chat turns without SingletonLock errors.
+func persistentProfileSessionName(profileDir string) string {
+	canon := canonicalPathForGuard(profileDir)
+	if runtime.GOOS == "windows" {
+		canon = strings.ToLower(canon)
+	}
+	hash := sha256.Sum256([]byte("profile:" + canon))
+	return "mote-prof-" + hex.EncodeToString(hash[:12])
+}
+
 // BrowserStatus reports Chrome, agent-browser, and persistent profile status for the settings UI.
 func (d *Desktop) BrowserStatus(ctx context.Context) BrowserStatus {
 	settings, _ := d.config.ReadSettings()
@@ -203,6 +221,8 @@ func (d *Desktop) BrowserStatus(ctx context.Context) BrowserStatus {
 		Enabled:          settings.WebBrowserEnabled,
 		Headed:           settings.WebBrowserHeaded,
 		PersistProfile:   settings.WebBrowserPersistProfile,
+		AutoConnect:      settings.WebBrowserAutoConnect,
+		CDP:              settings.WebBrowserCDP,
 		ProfileDir:       profileDir,
 		ProfileExists:    exists,
 		ProfileSizeBytes: size,
@@ -210,9 +230,10 @@ func (d *Desktop) BrowserStatus(ctx context.Context) BrowserStatus {
 }
 
 // LaunchBrowserForLogin opens a visible Chrome window bound to the managed
-// persistent profile so employees can complete SSO/QR login ahead of time.
-// Launching Chrome directly ensures closing the window flushes Cookies and
-// LocalStorage cleanly without leaving a background daemon holding the lock.
+// persistent profile so users can complete SSO/QR login ahead of time.
+// Preferring agent-browser with the shared deterministic profile session means
+// MoteBench chat turns can immediately reuse the open window without hitting
+// Chrome's SingletonLock / exit-code-21 collision.
 func (d *Desktop) LaunchBrowserForLogin(ctx context.Context, targetURL string) error {
 	settings, err := d.config.ReadSettings()
 	if err != nil {
@@ -232,7 +253,30 @@ func (d *Desktop) LaunchBrowserForLogin(ctx context.Context, targetURL string) e
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return fmt.Errorf("无法创建浏览器 Profile 目录：%w", err)
 	}
-	if chrome := findChrome(); chrome != "" {
+	chrome := findChrome()
+	if bin := resolveAgentBrowser(settings.WebBrowserBinary); bin != "" {
+		cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		sessName := persistentProfileSessionName(profileDir)
+		args := []string{"--session", sessName, "--profile", profileDir, "--restore", "--headed", "open", rawURL}
+		cmd := exec.CommandContext(cctx, bin, args...)
+		hideHelperConsole(cmd)
+		env := append([]string{}, os.Environ()...)
+		env = append(env, "AGENT_BROWSER_NO_VERSION_CHECK=1")
+		if chrome != "" {
+			env = append(env, "AGENT_BROWSER_EXECUTABLE_PATH="+chrome)
+		}
+		cmd.Env = env
+		out, runErr := cmd.CombinedOutput()
+		if runErr == nil {
+			d.record("", "", "browser.launchLogin", rawURL, nil)
+			return nil
+		}
+		if chrome == "" {
+			return fmt.Errorf("启动工作台浏览器失败：%w\n%s", runErr, strings.TrimSpace(string(out)))
+		}
+	}
+	if chrome != "" {
 		cmd := exec.Command(chrome,
 			"--user-data-dir="+profileDir,
 			"--no-first-run",
@@ -246,23 +290,7 @@ func (d *Desktop) LaunchBrowserForLogin(ctx context.Context, targetURL string) e
 		d.record("", "", "browser.launchLogin", rawURL, nil)
 		return nil
 	}
-	bin := resolveAgentBrowser(settings.WebBrowserBinary)
-	if bin == "" {
-		return errors.New("未找到 Chrome 或 agent-browser，请先安装 Google Chrome")
-	}
-	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	args := []string{"--session", "mote-login", "--headed", "--profile", profileDir, "open"}
-	if rawURL != "about:blank" {
-		args = append(args, rawURL)
-	}
-	cmd := exec.CommandContext(cctx, bin, args...)
-	out, runErr := cmd.CombinedOutput()
-	if runErr != nil {
-		return fmt.Errorf("启动工作台浏览器失败：%w\n%s", runErr, strings.TrimSpace(string(out)))
-	}
-	d.record("", "", "browser.launchLogin", rawURL, nil)
-	return nil
+	return errors.New("未找到 Chrome 或 agent-browser，请先安装 Google Chrome")
 }
 
 // ClearBrowserProfile closes active agent browser sessions and wipes the
@@ -276,13 +304,19 @@ func (d *Desktop) ClearBrowserProfile(ctx context.Context) error {
 	if isUnsafeProfileRemovalTarget(profileDir, settings.WebBrowserProfileDir) {
 		return fmt.Errorf("出于安全保护，拒绝删除路径 %q", profileDir)
 	}
-	// Close any login session gracefully first.
+	// Close any login / shared persistent profile sessions gracefully first,
+	// and clear saved agent-browser restore snapshots so old cookies do not replay.
+	sessName := persistentProfileSessionName(profileDir)
 	if bin := resolveAgentBrowser(settings.WebBrowserBinary); bin != "" {
-		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		cmd := exec.CommandContext(cctx, bin, "--session", "mote-login", "close")
-		_ = cmd.Run()
-		cancel()
+		for _, s := range []string{sessName, "mote-login"} {
+			cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			cmd := exec.CommandContext(cctx, bin, "--session", s, "close")
+			hideHelperConsole(cmd)
+			_ = cmd.Run()
+			cancel()
+		}
 	}
+	clearAgentBrowserRestoreState(sessName)
 	// Close active workspace runtimes so their browser daemons release profile locks.
 	if d.mote != nil {
 		d.mote.CloseAll()
@@ -293,4 +327,25 @@ func (d *Desktop) ClearBrowserProfile(ctx context.Context) error {
 	}
 	d.record("", "", "browser.clearProfile", profileDir, nil)
 	return nil
+}
+
+func clearAgentBrowserRestoreState(sessName string) {
+	if sessName == "" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	sessionsDir := filepath.Join(home, ".agent-browser", "sessions")
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == sessName || strings.HasPrefix(name, sessName+".") || strings.HasPrefix(name, sessName+"-") {
+			_ = os.RemoveAll(filepath.Join(sessionsDir, name))
+		}
+	}
 }

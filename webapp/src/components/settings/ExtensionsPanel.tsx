@@ -38,6 +38,8 @@ interface WebDraft {
   webBrowserHeaded: boolean;
   webBrowserPersistProfile: boolean;
   webBrowserProfileDir: string;
+  webBrowserAutoConnect: boolean;
+  webBrowserCdp: string;
   webFetchEnabled: boolean;
   webSearchProvider: string;
 }
@@ -71,9 +73,11 @@ function draftFromSettings(settings: RuntimeSettings): WebDraft {
   return {
     webBrowserEnabled: Boolean(settings.webBrowserEnabled),
     webBrowserBinary: settings.webBrowserBinary ?? "",
-    webBrowserHeaded: Boolean(settings.webBrowserHeaded),
+    webBrowserHeaded: settings.webBrowserHeaded !== false,
     webBrowserPersistProfile: settings.webBrowserPersistProfile !== false,
     webBrowserProfileDir: settings.webBrowserProfileDir ?? "",
+    webBrowserAutoConnect: Boolean(settings.webBrowserAutoConnect),
+    webBrowserCdp: settings.webBrowserCdp ?? "",
     webFetchEnabled: Boolean(settings.webFetchEnabled),
     webSearchProvider: settings.webSearchProvider || "duckduckgo",
   };
@@ -181,9 +185,11 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     return (
       web.webBrowserEnabled !== Boolean(settings.webBrowserEnabled) ||
       normalizeBaseUrl(web.webBrowserBinary) !== normalizeBaseUrl(settings.webBrowserBinary ?? "") ||
-      web.webBrowserHeaded !== Boolean(settings.webBrowserHeaded) ||
+      web.webBrowserHeaded !== (settings.webBrowserHeaded !== false) ||
       web.webBrowserPersistProfile !== (settings.webBrowserPersistProfile !== false) ||
       normalizeBaseUrl(web.webBrowserProfileDir) !== normalizeBaseUrl(settings.webBrowserProfileDir ?? "") ||
+      web.webBrowserAutoConnect !== Boolean(settings.webBrowserAutoConnect) ||
+      normalizeBaseUrl(web.webBrowserCdp) !== normalizeBaseUrl(settings.webBrowserCdp ?? "") ||
       web.webFetchEnabled !== Boolean(settings.webFetchEnabled) ||
       web.webSearchProvider !== (settings.webSearchProvider || "duckduckgo")
     );
@@ -195,6 +201,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
       ...web,
       webBrowserBinary: web.webBrowserBinary.trim(),
       webBrowserProfileDir: web.webBrowserProfileDir.trim(),
+      webBrowserCdp: web.webBrowserCdp.trim(),
       webSearchProvider: web.webSearchProvider || "duckduckgo",
     };
     const nextSettings: RuntimeSettings = {
@@ -204,6 +211,8 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
       webBrowserHeaded: trimmedWeb.webBrowserHeaded,
       webBrowserPersistProfile: trimmedWeb.webBrowserPersistProfile,
       webBrowserProfileDir: trimmedWeb.webBrowserProfileDir,
+      webBrowserAutoConnect: trimmedWeb.webBrowserAutoConnect,
+      webBrowserCdp: trimmedWeb.webBrowserCdp,
       webFetchEnabled: trimmedWeb.webFetchEnabled,
       webSearchProvider: trimmedWeb.webSearchProvider,
     };
@@ -227,7 +236,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
     setLaunchingChrome(true);
     try {
       await call("LaunchBrowserForLogin", loginUrl.trim());
-      toast("已打开工作台 Chrome。完成扫码/SSO 登录后直接关闭窗口即可自动保存登录态。", "success", 4200);
+      toast("已打开工作台 Chrome。完成扫码/SSO 登录后可直接回到对话继续操作（无需关闭窗口）。", "success", 4200);
       window.setTimeout(() => void load(true), 1200);
     } catch (err) {
       toastError(err, "无法打开工作台 Chrome");
@@ -457,15 +466,40 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                 </div>
                 <div className="sp-toggle-row">
                   <div className="sp-toggle-text">
-                    <span className="sp-toggle-label">持久化登录态（复用 Profile）</span>
+                    <span className="sp-toggle-label">持久化登录态（复用 Profile，推荐）</span>
                     <span className="sp-toggle-hint">
-                      使用独立的工作台 Chrome Profile 目录保存 Cookie 与 LocalStorage，关闭后再次打开免重复扫码（不污染日常 Chrome）。
+                      使用独立的工作台 Chrome Profile 目录保存 Cookie（含扫码会话）与 LocalStorage，跨会话直接复用且重启后自动恢复登录态。
                     </span>
                   </div>
                   <Toggle
                     checked={web.webBrowserPersistProfile}
-                    onChange={(next) => setWeb({ ...web, webBrowserPersistProfile: next })}
+                    onChange={(next) =>
+                      setWeb({
+                        ...web,
+                        webBrowserPersistProfile: next,
+                        webBrowserAutoConnect: next ? false : web.webBrowserAutoConnect,
+                      })
+                    }
                     label="持久化登录态"
+                  />
+                </div>
+                <div className="sp-toggle-row">
+                  <div className="sp-toggle-text">
+                    <span className="sp-toggle-label">自动连接已打开的 Chrome（与独立 Profile 互斥）</span>
+                    <span className="sp-toggle-hint">
+                      直连你日常已开启远程调试的 Chrome（需先在 Chrome 打开 <code className="sp-code">chrome://inspect/#remote-debugging</code> 或带 <code className="sp-code">--remote-debugging-port</code> 启动）；若未开启远程调试请保持关闭，使用上方推荐的独立 Profile。
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={web.webBrowserAutoConnect}
+                    onChange={(next) =>
+                      setWeb({
+                        ...web,
+                        webBrowserAutoConnect: next,
+                        webBrowserPersistProfile: next ? false : web.webBrowserPersistProfile,
+                      })
+                    }
+                    label="自动连接已打开的 Chrome"
                   />
                 </div>
                 <div className="sp-toggle-row">
@@ -522,6 +556,18 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
                     value={web.webBrowserProfileDir}
                     onChange={(e) => setWeb({ ...web, webBrowserProfileDir: e.target.value })}
                     placeholder={browser?.profileDir || "~/.local/share/mote/browser-profile"}
+                    spellCheck={false}
+                  />
+                </Field>
+                <Field
+                  label="CDP 调试端口或地址（可选）"
+                  hint="填写端口号（如 9222）或 ws:// / http:// 地址以直连外部 Chrome；留空则使用上面的 Profile 或自动连接模式。"
+                >
+                  <input
+                    className="input input-mono"
+                    value={web.webBrowserCdp}
+                    onChange={(e) => setWeb({ ...web, webBrowserCdp: e.target.value })}
+                    placeholder="例如 9222 或 http://127.0.0.1:9222"
                     spellCheck={false}
                   />
                 </Field>
@@ -597,7 +643,7 @@ export function ExtensionsPanel({ dir }: { dir: string }): JSX.Element {
               <div className="ext-note">
                 <Info size={14} />
                 <span>
-                  登录状态（Cookie / LocalStorage）保存在上述独立 Profile 中，关闭由 Agent 打开的 Chrome 后自动落盘复用；
+                  登录状态（Cookie / 扫码会话 / LocalStorage）保存在上述独立 Profile 与自动恢复快照中，跨对话直接复用窗口，重启后也会自动恢复登录态；
                   与 <code className="sp-code">web.allowed_domains</code> 同时启用会冲突（agent-browser 安全限制）。
                 </span>
               </div>

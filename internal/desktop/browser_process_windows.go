@@ -15,6 +15,17 @@ func startDedicatedProcess(cmd *exec.Cmd) error {
 	return cmd.Start()
 }
 
+func hideHelperConsole(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}
+
 func terminateDedicatedProcess(cmd *exec.Cmd, done <-chan struct{}, timeout time.Duration) {
 	if cmd == nil || cmd.Process == nil {
 		return
