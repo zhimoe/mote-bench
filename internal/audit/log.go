@@ -96,14 +96,14 @@ func Open(dir string) *Log {
 	return l
 }
 
-var corrupt = errors.New("audit chain verification failed")
+var errCorrupt = errors.New("audit chain verification failed")
 
 func (l *Log) scan(visit func(Entry) error) error {
 	var anchor tip
 	raw, err := os.ReadFile(l.path + ".head")
 	if err == nil {
 		if json.Unmarshal(raw, &anchor) != nil || anchor.Seq == 0 || anchor.Hash == "" {
-			return corrupt
+			return errCorrupt
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -121,20 +121,20 @@ func (l *Log) scan(visit func(Entry) error) error {
 	reader := bufio.NewReader(f)
 	for {
 		line, err := reader.ReadSlice('\n')
-		if err == io.EOF && len(line) == 0 {
+		if errors.Is(err, io.EOF) && len(line) == 0 {
 			break
 		}
 		if err != nil || len(line) > 4096 {
-			return corrupt
+			return errCorrupt
 		}
 		size += int64(len(line))
 		var e Entry
 		if json.Unmarshal(line, &e, json.RejectUnknownMembers(true)) != nil || e.Seq != current.Seq+1 || e.Previous != current.Hash || e.Hash == "" || digest(e) != e.Hash {
-			return fmt.Errorf("%w at record %d", corrupt, current.Seq+1)
+			return fmt.Errorf("%w at record %d", errCorrupt, current.Seq+1)
 		}
 		current = tip{e.Seq, e.Hash}
 		if current.Seq == anchor.Seq && current != anchor {
-			return corrupt
+			return errCorrupt
 		}
 		if visit != nil {
 			if err = visit(e); err != nil {
@@ -143,7 +143,7 @@ func (l *Log) scan(visit func(Entry) error) error {
 		}
 	}
 	if current.Seq < anchor.Seq || current.Seq < l.tip.Seq {
-		return corrupt
+		return errCorrupt
 	}
 	l.tip, l.size = current, size
 	if current != anchor {
@@ -181,7 +181,7 @@ func (l *Log) append(e Entry) error {
 	info, err := f.Stat()
 	if err != nil || info.Size() != l.size {
 		f.Close()
-		return corrupt
+		return errCorrupt
 	}
 	n, err := f.Write(append(raw, '\n'))
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
@@ -220,7 +220,7 @@ func (l *Log) selectEntries(q Filter, visit func(Entry) error) error {
 		}
 		return visit(e)
 	})
-	if errors.Is(err, corrupt) {
+	if errors.Is(err, errCorrupt) {
 		l.fault = err
 	}
 	return err

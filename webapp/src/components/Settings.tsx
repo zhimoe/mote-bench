@@ -78,20 +78,6 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
 ];
 
-const NAV_TITLE_ZH: Record<SettingsTab, string> = {
-  rules: "规则",
-  memories: "记忆",
-  skills: "技能",
-  mcp: "MCP 服务器",
-  automations: "自动化任务",
-  extensions: "扩展",
-  providers: "提供商与模型",
-  permissions: "权限与沙箱",
-  appearance: "外观",
-  shortcuts: "快捷键",
-  about: "关于与诊断",
-};
-
 const TAB_META: Record<SettingsTab, { title: string; description: string }> = {
   appearance: {
     title: "外观",

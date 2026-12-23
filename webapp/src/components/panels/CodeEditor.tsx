@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { JSX } from "react";
 import { EditorState, Compartment, Prec } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";

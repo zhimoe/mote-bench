@@ -100,5 +100,27 @@ func (d *Desktop) runScheduledTask(ctx context.Context, task scheduler.Task) (se
 		d.Notify(task.Name, d.nativeLabel("定时任务启动失败："+err.Error(), "Scheduled task failed: "+err.Error()), task.Directory, sessionID)
 		return sessionID, err
 	}
+	// Wait for the turn to settle so scheduler overlap protection, LastStatus,
+	// and DurationMs reflect the real execution rather than enqueue latency.
+	if srv := d.mote.Running(task.Directory); srv != nil {
+		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			st, err := srv.Client().State(waitCtx, sessionID)
+			if err != nil {
+				return sessionID, err
+			}
+			if !st.Busy {
+				break
+			}
+			select {
+			case <-waitCtx.Done():
+				return sessionID, waitCtx.Err()
+			case <-ticker.C:
+			}
+		}
+	}
 	return sessionID, nil
 }

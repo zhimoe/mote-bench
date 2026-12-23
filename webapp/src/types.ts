@@ -728,7 +728,7 @@ export interface Entry {
 
 export interface Preview {
   text: string;
-  rows: [][];
+  rows: string[][] | null;
   sheets?: SheetPreview[];
   binary: boolean;
   partial: boolean;

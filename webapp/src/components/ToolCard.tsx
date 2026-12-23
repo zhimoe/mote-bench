@@ -119,7 +119,7 @@ function GrepList({ rows }: { rows: { file: string; line: string; text: string }
   );
 }
 
-export function ToolCard({ tool, live, forceOpen }: { tool: DisplayTool; live?: boolean; forceOpen?: boolean }) {
+export function ToolCard({ tool, forceOpen }: { tool: DisplayTool; live?: boolean; forceOpen?: boolean }) {
   const running = tool.status === "running";
   const isError = tool.status === "error";
   const [open, setOpen] = useState<boolean>(() => Boolean(running || forceOpen || isError));

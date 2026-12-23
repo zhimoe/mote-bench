@@ -42,8 +42,13 @@ func (s *Store) root(directory string) (*os.Root, error) {
 	return os.OpenRoot(folder.Directory)
 }
 
+func isReservedGitPath(p string) bool {
+	cleaned := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.ReplaceAll(p, `\`, "/"))))
+	return cleaned == ".git" || strings.HasPrefix(cleaned, ".git/")
+}
+
 func (s *Store) Files(directory, path string) ([]Entry, error) {
-	if !filepath.IsLocal(path) {
+	if !filepath.IsLocal(path) || isReservedGitPath(path) {
 		return nil, fs.ErrInvalid
 	}
 	root, err := s.root(directory)
@@ -55,7 +60,7 @@ func (s *Store) Files(directory, path string) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Entry
+	out := make([]Entry, 0, len(files))
 	for _, item := range files {
 		name := item.Name()
 		if name == ".git" || name == ".DS_Store" || (!item.IsDir() && !item.Type().IsRegular()) {
@@ -178,7 +183,7 @@ func (s *Store) Resolve(directory, path string) (string, error) {
 }
 
 func (s *Store) SaveFile(directory, path, revision, text string, rows [][]string) error {
-	if !filepath.IsLocal(path) || revision == "" {
+	if !filepath.IsLocal(path) || isReservedGitPath(path) || revision == "" {
 		return fs.ErrInvalid
 	}
 	data := []byte(text)
@@ -239,7 +244,7 @@ func (s *Store) SaveFile(directory, path, revision, text string, rows [][]string
 
 // CreateFile creates a new UTF-8 text file inside a registered workspace.
 func (s *Store) CreateFile(directory, path, text string) error {
-	if !filepath.IsLocal(path) || path == "." {
+	if !filepath.IsLocal(path) || path == "." || isReservedGitPath(path) {
 		return fs.ErrInvalid
 	}
 	data := []byte(text)
@@ -272,7 +277,7 @@ func (s *Store) CreateFile(directory, path, text string) error {
 
 // DeleteFile removes a regular file inside a registered workspace.
 func (s *Store) DeleteFile(directory, path string) error {
-	if !filepath.IsLocal(path) || path == "." {
+	if !filepath.IsLocal(path) || path == "." || isReservedGitPath(path) {
 		return fs.ErrInvalid
 	}
 	s.writeMu.Lock()
@@ -294,7 +299,7 @@ func (s *Store) DeleteFile(directory, path string) error {
 
 // RenameFile moves or renames a regular file or directory inside the workspace.
 func (s *Store) RenameFile(directory, oldPath, newPath string) error {
-	if !filepath.IsLocal(oldPath) || !filepath.IsLocal(newPath) || oldPath == "." || newPath == "." || oldPath == ".git" || strings.HasPrefix(newPath, ".git/") || newPath == ".git" {
+	if !filepath.IsLocal(oldPath) || !filepath.IsLocal(newPath) || oldPath == "." || newPath == "." || isReservedGitPath(oldPath) || isReservedGitPath(newPath) {
 		return fs.ErrInvalid
 	}
 	if oldPath == newPath {

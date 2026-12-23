@@ -1,0 +1,15 @@
+version: "2"
+# Pair with --new-from-rev to block newly ignored errors and nilerr patterns.
+linters:
+  default: none
+  enable:
+    - errcheck
+    - nilerr
+    - noctx
+  settings:
+    errcheck:
+      check-blank: true
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters: [errcheck, nilerr, noctx]

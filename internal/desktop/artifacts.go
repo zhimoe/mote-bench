@@ -42,14 +42,6 @@ type ArtifactPreview struct {
 	Sheets    []workspace.SheetPreview `json:"sheets,omitempty"`
 }
 
-func isTextName(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".md", ".markdown", ".mdx", ".txt", ".csv", ".tsv", ".json", ".jsonl", ".log", ".yaml", ".yml", ".xml", ".html", ".htm", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".go", ".rs", ".sh", ".sql", ".toml", ".ini":
-		return true
-	}
-	return false
-}
-
 const artifactMediaLimit = 8 << 20
 
 func artifactBinaryMime(name string) (string, bool) {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -137,14 +138,13 @@ func TestServeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, err := client.Prompt(ctx, sess.ID, "Say hello", "enqueue", nil); err != nil {
-		t.Fatalf("Prompt: %v", err)
-	}
-
-	// Snapshot cursor, then consume replayed + live events.
+	// Snapshot cursor before starting the async turn so fast events are never missed.
 	history, err := client.Messages(ctx, sess.ID)
 	if err != nil {
 		t.Fatalf("Messages: %v", err)
+	}
+	if _, err := client.Prompt(ctx, sess.ID, "Say hello", "enqueue", nil); err != nil {
+		t.Fatalf("Prompt: %v", err)
 	}
 	eventCtx, stopEvents := context.WithTimeout(ctx, 20*time.Second)
 	defer stopEvents()
@@ -225,13 +225,13 @@ func TestApprovalFlow(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
 	}
-	requests := 0
+	var requests atomic.Int32
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			http.NotFound(w, r)
 			return
 		}
-		requests++
+		reqNum := requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		write := func(v any) {
@@ -241,12 +241,19 @@ func TestApprovalFlow(t *testing.T) {
 				flusher.Flush()
 			}
 		}
-		if requests == 1 {
+		switch reqNum {
+		case 1:
 			write(map[string]any{"id": "c1", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": "run_command", "arguments": `{"command":"echo approved-ok"}`}}}}}}})
 			write(map[string]any{"id": "c1", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
-		} else {
+		case 2:
 			write(map[string]any{"id": "c2", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "Command approved and finished."}}}})
 			write(map[string]any{"id": "c2", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+		case 3:
+			write(map[string]any{"id": "c3", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_2", "type": "function", "function": map[string]any{"name": "run_command", "arguments": `{"command":"echo should-not-run"}`}}}}}}})
+			write(map[string]any{"id": "c3", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+		default:
+			write(map[string]any{"id": "c4", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "Command was denied."}}}})
+			write(map[string]any{"id": "c4", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
 		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
@@ -270,7 +277,7 @@ func TestApprovalFlow(t *testing.T) {
 			"provider": "openai", "base_url": llm.URL + "/v1", "model": "mock-model",
 			"api_key_env": "MOCK_MODEL_KEY", "max_tokens": 1024, "context_window": 128000,
 		}},
-		"permissions": map[string]any{"mode": "auto", "allow": []string{}, "ask": []string{"run_command(echo approved-ok)"}, "deny": []string{}, "protected_paths": []string{}},
+		"permissions": map[string]any{"mode": "auto", "allow": []string{}, "ask": []string{"run_command(echo approved-ok)", "run_command(echo should-not-run)"}, "deny": []string{}, "protected_paths": []string{}},
 		"sandbox":     map[string]any{"mode": "workspace-write", "require": true},
 		"plugins":     map[string]any{"enabled": false},
 	}
@@ -286,7 +293,7 @@ func TestApprovalFlow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	manager := NewManager(tmp, filepath.Join(tmp, "no-resources"))
-	manager.SetBinary("")
+	manager.SetBinary(bin)
 	defer manager.CloseAll()
 	srv, err := manager.Server(ctx, ws, true)
 	if err != nil {
@@ -297,10 +304,13 @@ func TestApprovalFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	history, err := client.Messages(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := client.Prompt(ctx, sess.ID, "Run the check command", "enqueue", nil); err != nil {
 		t.Fatal(err)
 	}
-	history, _ := client.Messages(ctx, sess.ID)
 	eventCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	var approved, sawResult, done bool
@@ -347,6 +357,40 @@ func TestApprovalFlow(t *testing.T) {
 		t.Fatalf("reply = %q", reply)
 	}
 	// Deny path: ensure a denied tool does not execute and the loop still terminates.
+	denyHistory, err := client.Messages(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Prompt(ctx, sess.ID, "Run another command", "enqueue", nil); err != nil {
+		t.Fatal(err)
+	}
+	denyCtx, stopDeny := context.WithTimeout(ctx, 20*time.Second)
+	defer stopDeny()
+	var denied, ranDenied, denyDone bool
+	denyErr := client.StreamEvents(denyCtx, sess.ID, denyHistory.LastSeq, func(ev Event) {
+		switch ev.Type {
+		case "approval_required":
+			id, _ := ev.Payload["approval_id"].(string)
+			if err := client.Approve(ctx, id, false, false); err != nil {
+				t.Errorf("Deny Approve: %v", err)
+				return
+			}
+			denied = true
+		case "tool_call_result":
+			if c, _ := ev.Payload["content"].(string); strings.Contains(c, "should-not-run") {
+				ranDenied = true
+			}
+		case "done":
+			denyDone = true
+			stopDeny()
+		}
+	}, func() {})
+	if denyErr != nil && denyCtx.Err() == nil {
+		t.Fatalf("deny stream: %v", denyErr)
+	}
+	if !denied || ranDenied || !denyDone {
+		t.Fatalf("deny flow failed: denied=%v ranDenied=%v denyDone=%v", denied, ranDenied, denyDone)
+	}
 	if err := client.DeleteSession(ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}

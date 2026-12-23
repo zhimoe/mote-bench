@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Bot, ChevronRight, RefreshCw, Send, Square, Wrench } from "lucide-react";
 import { call } from "../../bridge";

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import {
   Download,
@@ -78,18 +78,16 @@ function isMarkdownName(name: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(name);
 }
 
-function dataUrlToBlobUrl(dataUrl: string): string {
-  const comma = dataUrl.indexOf(",");
-  if (comma < 0) return dataUrl;
-  const meta = dataUrl.slice(5, comma);
-  const mime = meta.split(";")[0] || "application/octet-stream";
-  const isBase64 = /;base64/i.test(meta);
-  const raw = dataUrl.slice(comma + 1);
-  if (!isBase64) return URL.createObjectURL(new Blob([decodeURIComponent(raw)], { type: mime }));
+function pdfDataUrlToBlobUrl(dataUrl: string): string {
+  const prefix = "data:application/pdf;base64,";
+  if (!dataUrl.toLowerCase().startsWith(prefix)) {
+    throw new Error("Unsupported PDF preview payload");
+  }
+  const raw = dataUrl.slice(prefix.length);
   const bin = atob(raw);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 }
 
 function PdfPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
@@ -97,17 +95,17 @@ function PdfPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
   useEffect(() => {
     let objectUrl = "";
     try {
-      objectUrl = dataUrlToBlobUrl(dataUrl);
+      objectUrl = pdfDataUrlToBlobUrl(dataUrl);
       setUrl(objectUrl);
     } catch {
-      setUrl(dataUrl);
+      setUrl("");
     }
     return () => {
       if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
     };
   }, [dataUrl]);
-  if (!url) return null;
-  return <iframe className="art-frame" src={url} title={name || "PDF 预览"} />;
+  if (!url) return <div className="art-preview-state"><span>无法安全预览该 PDF 文件</span></div>;
+  return <object className="art-frame" data={url} type="application/pdf" aria-label={name || "PDF 预览"} />;
 }
 
 function kindLabel(kind: string): string {

@@ -185,13 +185,20 @@ func (s *Store) Save(task Task) (Task, error) {
 	} else {
 		task.NextRunAt = 0
 	}
+	prev, hadPrev := s.tasks[task.ID]
 	s.tasks[task.ID] = task
 	err = s.saveLocked()
-	snapshot := s.listLocked()
-	s.mu.Unlock()
 	if err != nil {
+		if hadPrev {
+			s.tasks[task.ID] = prev
+		} else {
+			delete(s.tasks, task.ID)
+		}
+		s.mu.Unlock()
 		return Task{}, err
 	}
+	snapshot := s.listLocked()
+	s.mu.Unlock()
 	s.notify(snapshot)
 	return task, nil
 }
@@ -199,14 +206,23 @@ func (s *Store) Save(task Task) (Task, error) {
 // Delete removes a scheduled task by ID.
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
+	prev, hadPrev := s.tasks[id]
+	prevDue, hadDue := s.lastDue[id]
 	delete(s.tasks, id)
 	delete(s.lastDue, id)
 	err := s.saveLocked()
-	snapshot := s.listLocked()
-	s.mu.Unlock()
 	if err != nil {
+		if hadPrev {
+			s.tasks[id] = prev
+		}
+		if hadDue {
+			s.lastDue[id] = prevDue
+		}
+		s.mu.Unlock()
 		return err
 	}
+	snapshot := s.listLocked()
+	s.mu.Unlock()
 	s.notify(snapshot)
 	return nil
 }

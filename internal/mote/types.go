@@ -166,6 +166,7 @@ type PromptResult struct {
 }
 
 type QueueState struct {
+	Revision int64          `json:"revision,omitempty"`
 	Steering []QueuedPrompt `json:"steering"`
 	FollowUp []QueuedPrompt `json:"followup"`
 }

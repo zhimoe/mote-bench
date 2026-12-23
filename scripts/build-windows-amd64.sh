@@ -11,7 +11,7 @@ fi
 
 ./scripts/package-runtime.sh --os windows --arch amd64
 ./scripts/package-tools.sh --os windows --arch amd64
-(cd webapp && npm install --no-audit --no-fund >/dev/null && npm run build >/dev/null)
+(cd webapp && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf dist/windows-amd64
 
 # Build the NSIS installer when makensis is available (on Windows mygo fetches

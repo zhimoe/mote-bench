@@ -133,7 +133,7 @@ func (c *Client) CreateSession(ctx context.Context, title string) (Session, erro
 }
 
 func (c *Client) DeleteSession(ctx context.Context, sid string) error {
-	return c.do(ctx, http.MethodDelete, sidPath(sid, ""), nil, nil)
+	return c.do(ctx, http.MethodDelete, sidPath(sid, "")+"?purge_files=true", nil, nil)
 }
 
 func (c *Client) Messages(ctx context.Context, sid string) (History, error) {
@@ -192,8 +192,11 @@ func (c *Client) Prompt(ctx context.Context, sid, prompt, queueMode string, imag
 	if err != nil {
 		return PromptResult{}, err
 	}
-	key, _ := NewToken()
-	req.Header.Set("Idempotency-Key", key[:24])
+	key, err := NewToken()
+	if err != nil {
+		return PromptResult{}, fmt.Errorf("generate idempotency key: %w", err)
+	}
+	req.Header.Set("Idempotency-Key", key[:min(24, len(key))])
 	var out struct {
 		SessionID string `json:"session_id"`
 		Trace     struct {
@@ -466,7 +469,9 @@ func (c *Client) ArtifactBytes(ctx context.Context, sid, artifactID string) ([]b
 // StreamEvents consumes the session SSE stream until the connection ends or
 // ctx is cancelled. Missed events from lastSeq are replayed by the server.
 func (c *Client) StreamEvents(ctx context.Context, sid string, lastSeq int64, onEvent func(Event), onResync func()) error {
-	req, err := c.request(ctx, http.MethodGet, sidPath(sid, "/events"), nil, "")
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	req, err := c.request(streamCtx, http.MethodGet, sidPath(sid, "/events"), nil, "")
 	if err != nil {
 		return err
 	}
@@ -484,6 +489,9 @@ func (c *Client) StreamEvents(ctx context.Context, sid string, lastSeq int64, on
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 		return fmt.Errorf("event stream failed: %s", strings.TrimSpace(string(raw)))
 	}
+	const sseIdleTimeout = 60 * time.Second
+	idleTimer := time.AfterFunc(sseIdleTimeout, cancelStream)
+	defer idleTimer.Stop()
 	reader := bufio.NewReaderSize(resp.Body, 64<<10)
 	eventName := ""
 	dataLines := make([]string, 0, 4)
@@ -518,6 +526,7 @@ func (c *Client) StreamEvents(ctx context.Context, sid string, lastSeq int64, on
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
+			idleTimer.Reset(sseIdleTimeout)
 			line = strings.TrimRight(line, "\r\n")
 			switch {
 			case line == "":
@@ -532,8 +541,6 @@ func (c *Client) StreamEvents(ctx context.Context, sid string, lastSeq int64, on
 				value := strings.TrimPrefix(line, "data:")
 				value = strings.TrimPrefix(value, " ")
 				dataLines = append(dataLines, value)
-			case strings.HasPrefix(line, "id:"):
-				// sequence is carried in the JSON payload
 			}
 		}
 		if err != nil {

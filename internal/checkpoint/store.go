@@ -13,14 +13,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	_ "modernc.org/sqlite"
 
@@ -91,7 +93,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	dbPath := filepath.Join(dir, "checkpoints.db")
-	db, err := sql.Open("sqlite", dbPath)
+	dsn := "file:" + url.PathEscape(filepath.ToSlash(dbPath)) +
+		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +268,7 @@ func (s *Store) snapshot(ctx context.Context, directory, session, prompt, keepID
 
 	now := time.Now()
 	cp := Checkpoint{
-		ID:     strconv.FormatInt(now.UnixNano(), 10),
+		ID:     fmt.Sprintf("%d-%s", now.UnixNano(), uuid.New().String()[:8]),
 		At:     now.UnixMilli(),
 		Prompt: prompt,
 	}
@@ -318,13 +322,12 @@ func (s *Store) snapshot(ctx context.Context, directory, session, prompt, keepID
 		if err != nil {
 			return Checkpoint{}, err
 		}
+		defer blobStmt.Close()
 		for _, b := range newBlobs {
 			if _, err := blobStmt.ExecContext(ctx, b.hash, b.size, b.compressed, b.data); err != nil {
-				_ = blobStmt.Close()
 				return Checkpoint{}, err
 			}
 		}
-		_ = blobStmt.Close()
 	}
 
 	if _, err := tx.ExecContext(ctx,
@@ -338,16 +341,15 @@ func (s *Store) snapshot(ctx context.Context, directory, session, prompt, keepID
 		if err != nil {
 			return Checkpoint{}, err
 		}
+		defer entryStmt.Close()
 		for _, e := range entries {
 			if e.hash == "" {
 				continue
 			}
 			if _, err := entryStmt.ExecContext(ctx, cp.ID, e.path, e.hash, e.size, e.mtime, e.mode); err != nil {
-				_ = entryStmt.Close()
 				return Checkpoint{}, err
 			}
 		}
-		_ = entryStmt.Close()
 	}
 
 	pruned, err := pruneExcessTx(ctx, tx, token, keepID)
@@ -384,6 +386,9 @@ func (s *Store) List(directory, session string) []Checkpoint {
 		if err := rows.Scan(&cp.ID, &cp.SHA, &cp.Ref, &cp.At, &cp.Prompt); err == nil {
 			out = append(out, cp)
 		}
+	}
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }
@@ -450,16 +455,21 @@ func (s *Store) Delete(directory, session string) ([]Checkpoint, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var removed []Checkpoint
 	for rows.Next() {
 		var cp Checkpoint
 		if err := rows.Scan(&cp.ID, &cp.SHA, &cp.Ref, &cp.At, &cp.Prompt); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		removed = append(removed, cp)
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if len(removed) == 0 {
 		return nil, nil
 	}
@@ -540,7 +550,8 @@ func (s *Store) Restore(ctx context.Context, directory, session, id, revision st
 	}
 	defer root.Close()
 
-	for rel, snap := range entries {
+	for _, rel := range slices.Sorted(maps.Keys(entries)) {
+		snap := entries[rel]
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -801,16 +812,21 @@ func pruneExcessTx(ctx context.Context, tx *sql.Tx, token, keepID string) ([]Che
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var all []Checkpoint
 	for rows.Next() {
 		var cp Checkpoint
 		if err := rows.Scan(&cp.ID, &cp.SHA, &cp.Ref, &cp.At, &cp.Prompt); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		all = append(all, cp)
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if len(all) <= limit {
 		return nil, nil
 	}
@@ -876,16 +892,30 @@ func writeRootFile(root *os.Root, rel string, data []byte, mode os.FileMode) err
 	if mode == 0 {
 		mode = 0o644
 	}
-	if dir := path.Dir(rel); dir != "." && dir != "" {
+	dir := path.Dir(rel)
+	if dir != "." && dir != "" {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	tmpName := ".mote-restore-" + uuid.New().String()
+	tmpRel := tmpName
+	if dir != "." && dir != "" {
+		tmpRel = dir + "/" + tmpName
+	}
+	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	_, werr := f.Write(data)
 	cerr := f.Close()
-	return errors.Join(werr, cerr)
+	if err := errors.Join(werr, cerr); err != nil {
+		_ = root.Remove(tmpRel)
+		return err
+	}
+	if err := root.Rename(tmpRel, rel); err != nil {
+		_ = root.Remove(tmpRel)
+		return err
+	}
+	return nil
 }

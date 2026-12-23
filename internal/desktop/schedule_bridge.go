@@ -146,6 +146,9 @@ func (d *Desktop) handleBridgeWorkspaces(w http.ResponseWriter, _ *http.Request)
 	folders := d.folders.List()
 	out := make([]bridgeWorkspace, 0, len(folders))
 	for _, folder := range folders {
+		if !folder.Trusted {
+			continue
+		}
 		out = append(out, bridgeWorkspace{Directory: folder.Directory, Name: folder.Name})
 	}
 	writeBridgeJSON(w, http.StatusOK, out)
@@ -228,6 +231,15 @@ func (d *Desktop) handleBridgeSaveSchedule(w http.ResponseWriter, r *http.Reques
 	}
 	if task.ID == "" && request.Enabled == nil {
 		task.Enabled = true
+	}
+	folder, ferr := d.folders.Get(task.Directory)
+	if ferr != nil {
+		writeBridgeError(w, http.StatusBadRequest, ferr.Error())
+		return
+	}
+	if !folder.Trusted {
+		writeBridgeError(w, http.StatusForbidden, "scheduled tasks require a trusted workspace")
+		return
 	}
 	saved, err := d.SaveSchedule(task)
 	if err != nil {

@@ -13,11 +13,6 @@ import (
 	"github.com/zhimoe/mote-bench/internal/mote"
 )
 
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
-}
-
 // BrowserStatus describes everything the settings page needs to explain how
 // Mote's browser tool will run.
 type BrowserStatus struct {

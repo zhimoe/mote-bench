@@ -384,7 +384,10 @@ export function Markdown({ text, className, onOpenLink }: { text: string; classN
   const html = React.useMemo(() => {
     try {
       const raw = marked.parse(text || "", { async: false }) as string;
-      return DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] });
+      return DOMPurify.sanitize(raw, {
+        ADD_ATTR: ["rel"],
+        FORBID_TAGS: ["form", "input", "button", "select", "textarea", "iframe", "object", "embed", "style"],
+      });
     } catch {
       return "";
     }
@@ -393,11 +396,14 @@ export function Markdown({ text, className, onOpenLink }: { text: string; classN
   const handleClick = (e: React.MouseEvent) => {
     const anchor = (e.target as HTMLElement).closest("a");
     if (!anchor) return;
-    const href = anchor.getAttribute("href") || "";
+    e.preventDefault();
+    const href = (anchor.getAttribute("href") || "").trim();
     if (/^https?:\/\//i.test(href)) {
-      e.preventDefault();
       if (onOpenLink) onOpenLink(href);
       else void call("OpenLink", href).catch(() => {});
+    } else if (href.startsWith("#") && href.length > 1) {
+      const target = document.getElementById(href.slice(1));
+      target?.scrollIntoView({ behavior: "smooth" });
     }
   };
   return <div ref={ref} className={cx("markdown", className)} onClick={handleClick} dangerouslySetInnerHTML={{ __html: html }} />;
@@ -549,15 +555,14 @@ export function TooltipLayer() {
     };
 
     const show = (el: HTMLElement) => {
-      let text = el.getAttribute("data-tooltip") || "";
-      if (!text) {
-        const title = el.getAttribute("title");
-        if (!title) return;
-        text = title.trim();
-        if (!text) return;
-        el.setAttribute("data-tooltip", text);
+      const liveTitle = el.getAttribute("title");
+      if (liveTitle) {
+        const trimmed = liveTitle.trim();
         el.removeAttribute("title");
+        if (trimmed) el.setAttribute("data-tooltip", trimmed);
       }
+      const text = (el.getAttribute("data-tooltip") || "").trim();
+      if (!text) return;
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
       current = el;

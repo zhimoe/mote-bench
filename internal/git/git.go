@@ -50,16 +50,11 @@ func runRawEnv(ctx context.Context, dir string, env []string, args ...string) (s
 	return out.String(), nil
 }
 
-func runEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	out, err := runRawEnv(ctx, dir, env, args...)
-	return strings.TrimSpace(out), err
-}
-
 // TopLevel returns the root of the repository containing dir.
 func TopLevel(ctx context.Context, dir string) (string, error) {
 	out, err := run(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNotRepository, err)
+		return "", fmt.Errorf("%w: %w", ErrNotRepository, err)
 	}
 	return filepath.Clean(out), nil
 }

@@ -366,10 +366,17 @@ func (w *sessionWatcher) run(ctx context.Context) {
 				backoff = 300 * time.Millisecond
 				first = false
 				streamErr := client.StreamEvents(ctx, w.sid, w.sequence(), func(ev mote.Event) {
-					w.setSeq(ev.Seq)
+					if ev.Seq > w.sequence() {
+						w.setSeq(ev.Seq)
+					}
 					eventCopy := ev
 					w.emit(mote.WatchEvent{Kind: "event", Event: &eventCopy})
 				}, func() {
+					if state, serr := client.State(ctx, w.sid); serr == nil && state.LastSeq > 0 {
+						w.setSeq(state.LastSeq)
+					} else {
+						w.setSeq(0)
+					}
 					w.emit(mote.WatchEvent{Kind: "resync"})
 				})
 				if ctx.Err() != nil {
@@ -552,8 +559,8 @@ func (d *Desktop) ModelsCatalog(ctx context.Context, dir, sessionID string) (mot
 	return srv.Client().Models(ctx, sessionID)
 }
 
-func (d *Desktop) SetModel(ctx context.Context, dir, session, provider, model string) (mote.ModelRef, error) {
-	defer func() { d.record(dir, session, "model.set", provider+"/"+model, nil) }()
+func (d *Desktop) SetModel(ctx context.Context, dir, session, provider, model string) (ref mote.ModelRef, opErr error) {
+	defer func() { d.record(dir, session, "model.set", provider+"/"+model, opErr) }()
 	srv, err := d.serverFor(ctx, dir)
 	if err != nil {
 		return mote.ModelRef{}, err
@@ -630,7 +637,6 @@ func (d *Desktop) Fork(ctx context.Context, dir, id, messageID, title string) (r
 			sess.PermissionMode = mode
 		}
 	}
-	result = sess
 	return sess, nil
 }
 

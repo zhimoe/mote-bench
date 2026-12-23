@@ -32,7 +32,7 @@ import { call } from "../../bridge";
 import type { BrowserStatus, Diagnostics, HealthReport, MoteState } from "../../types";
 import { cx, normalizePermissionMode } from "../../lib/format";
 import { Button, Hint, Spinner, confirmAction, toast, toastError } from "../ui";
-import { PathRow, SettingsSection, Skeleton, copyText, errMessage } from "./shared";
+import { PathRow, SettingsSection, copyText, errMessage } from "./shared";
 
 /* ---------------------------------------------------------------- helpers */
 

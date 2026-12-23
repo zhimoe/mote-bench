@@ -9,8 +9,21 @@ function open() {
   return database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("mote.drafts", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("attachments");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        database = undefined;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      database = undefined;
+      reject(request.error);
+    };
+    request.onblocked = () => {
+      database = undefined;
+      reject(new Error("IndexedDB open blocked"));
+    };
   });
 }
 

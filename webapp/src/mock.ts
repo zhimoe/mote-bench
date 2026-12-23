@@ -403,7 +403,6 @@ let schedules: T.Schedule[] = [
 
 /* ------------------------------- handlers -------------------------------- */
 
-const terminalSeqs: Record<string, number> = {};
 const termState: Record<string, { cwd: string; dir: string }> = {};
 const termBuffers: Record<string, string> = {};
 const DEMO_PROMPT = "\x1b[38;5;141m➜\x1b[0m  \x1b[1maurora\x1b[0m \x1b[36mgit:(feat/agent-desktop)\x1b[0m ";
@@ -504,7 +503,7 @@ const handlers: Record<string, Handler> = {
     sessions = [s, ...sessions];
     return s;
   },
-  Rename: (dir: string, id: string, title: string) => {
+  Rename: (_dir: string, id: string, title: string) => {
     sessions = sessions.map((s) => (s.id === id ? { ...s, title } : s));
   },
   Delete: (_dir: string, id: string) => {
@@ -677,7 +676,7 @@ const handlers: Record<string, Handler> = {
   SetMode: (_d: string, _s: string, mode: string) => mode,
   SetEffort: (_d: string, _s: string, level: string) => level,
   Compact: () => ({ head_event_id: "cmp-1" }),
-  Fork: (dir: string, id: string, _msg: string, title: string) => {
+  Fork: (_dir: string, id: string, _msg: string, title: string) => {
     const src = sessions.find((s) => s.id === id);
     const forked: T.Session = { ...(src as T.Session), id: "fork-" + Math.random().toString(36).slice(2, 7), title: title || `${src?.title || "Session"} (fork)`, parent_session: id, created_at: iso(0), updated_at: iso(0) };
     sessions = [forked, ...sessions];
@@ -1161,6 +1160,21 @@ const handlers: Record<string, Handler> = {
   Notify: () => {},
   Badge: () => {},
   TakePendingNotification: () => null,
+  MotePath: () => "/usr/local/bin/mote",
+  WorkspaceAttachment: (_dir: string, path: string) => ({
+    name: path.split("/").pop() || path,
+    path,
+    mimeType: "text/plain",
+    size: 0,
+  }),
+  WorkspaceAttachmentPreview: (_dir: string, path: string) => ({
+    name: path.split("/").pop() || path,
+    path,
+    mimeType: "text/plain",
+    size: 0,
+    kind: "text",
+    text: "",
+  }),
   AuditLog: () => ({ events: [], total: 0 }),
   ExportAudit: () => "",
 };
@@ -1193,6 +1207,3 @@ export async function mockCall(method: string, ...args: any[]): Promise<any> {
   await new Promise((resolve) => setTimeout(resolve, 12));
   return fn(...args);
 }
-
-// Unused exports kept for potential future demo toggles.
-export const demoMeta = { DIR, now, iso };

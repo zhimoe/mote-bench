@@ -1,24 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot,
   Clock,
-  Command,
   FolderOpen,
   FolderTree,
   GitBranch,
-  Layers,
   MessageSquareText,
   Moon,
-  PanelLeftClose,
-  Plus,
   ScrollText,
   Search,
   Settings as SettingsIcon,
-  ShieldCheck,
-  Sparkles,
   Sun,
   Terminal,
-  Wand2,
   Blocks,
   Workflow,
 } from "lucide-react";
@@ -27,8 +19,6 @@ import { composePromptWithAttachments, uploadPickedAttachments } from "./lib/att
 import { cx, normalizePermissionMode } from "./lib/format";
 import {
   applySessionEvent,
-  approvalFromPayload,
-  askFromPayload,
   emptyRuntime,
   lastAssistantSnippet,
   messageFromPrompt,
@@ -204,7 +194,7 @@ export default function App() {
   const [activeDir, setActiveDir, activeDirRef] = usePersisted<string>("mote.activeDir", "");
   const [tabs, setTabs, tabsRef] = usePersisted<OpenTab[]>("mote.tabs", []);
   const [activeKey, setActiveKey, activeKeyRef] = usePersisted<string>("mote.activeKey", "");
-  const [closedTabs, setClosedTabs, closedTabsRef] = usePersisted<OpenTab[]>("mote.closedTabs", []);
+  const [, setClosedTabs, closedTabsRef] = usePersisted<OpenTab[]>("mote.closedTabs", []);
   const [pinnedKeys, setPinnedKeys] = usePersisted<string[]>("mote.pinnedSessions", []);
   const [archivedKeys, setArchivedKeys] = usePersisted<string[]>("mote.archivedSessions", []);
 
@@ -300,7 +290,9 @@ export default function App() {
     }
   }, []);
 
+  const commandsReqRef = useRef(0);
   const fetchCommands = useCallback(async (dir: string) => {
+    const seq = ++commandsReqRef.current;
     if (!dir) {
       setCommands([]);
       setSkills([]);
@@ -308,15 +300,17 @@ export default function App() {
     }
     try {
       const list = await call("CustomCommands", dir);
+      if (commandsReqRef.current !== seq) return;
       setCommands(list || []);
     } catch {
-      setCommands([]);
+      if (commandsReqRef.current === seq) setCommands([]);
     }
     try {
       const lib = await call("SkillsLibrary", dir);
+      if (commandsReqRef.current !== seq) return;
       setSkills((lib?.skills || []).filter((s) => s.enabled !== false));
     } catch {
-      setSkills([]);
+      if (commandsReqRef.current === seq) setSkills([]);
     }
   }, []);
 
@@ -333,8 +327,12 @@ export default function App() {
 
   /* ------------------------------ runtime loading --------------------------- */
 
+  const runtimeReqRef = useRef<Record<string, number>>({});
+
   const loadRuntime = useCallback(
     async (dir: string, sessionId: string, key: string, opts?: { optimistic?: Message | null; keepExisting?: boolean }) => {
+      const seq = (runtimeReqRef.current[key] || 0) + 1;
+      runtimeReqRef.current[key] = seq;
       const prev = runtimesRef.current[key];
       if (!opts?.keepExisting) {
         updateRuntimes((p) => ({
@@ -344,17 +342,23 @@ export default function App() {
       }
       try {
         const [history, state] = await Promise.all([call("History", dir, sessionId), call("SessionState", dir, sessionId)]);
+        if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) return;
         const fresh = runtimeFromSnapshot(dir, sessionId, history, state, opts?.optimistic || null);
         const existing = runtimesRef.current[key];
         if (existing?.plan?.length) fresh.plan = existing.plan;
         fresh.connection = existing?.connection === "connected" ? "reconnecting" : "connecting";
         updateRuntimes((p) => ({ ...p, [key]: fresh }));
         await call("WatchSession", dir, sessionId, history.lastSeq);
+        if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) {
+          void call("UnwatchSession", dir, sessionId).catch(() => {});
+          return;
+        }
         // ensure the session appears in the sidebar even if list refresh was in flight
         if (!(sessionsByDirRef.current[dir] || []).some((s) => s.id === sessionId)) {
           void fetchSessions(dir, { silent: true });
         }
       } catch (e) {
+        if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) return;
         updateRuntimes((p) => {
           const cur = p[key] || emptyRuntime(dir, sessionId);
           if (cur.loaded) {
@@ -765,6 +769,7 @@ export default function App() {
         });
       } catch (e) {
         toastError(describeError(e));
+        await call("Delete", dir, session.id).catch(() => {});
         void fetchSessions(dir, { silent: true });
         return false;
       }
@@ -1223,8 +1228,11 @@ export default function App() {
         return;
       }
       if (wev.kind === "resync") {
+        const seq = (runtimeReqRef.current[key] || 0) + 1;
+        runtimeReqRef.current[key] = seq;
         Promise.all([call("History", dir, sid), call("SessionState", dir, sid)])
           .then(([history, state]) => {
+            if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) return;
             const fresh = runtimeFromSnapshot(dir, sid, history, state, null);
             fresh.plan = runtimesRef.current[key]?.plan || [];
             fresh.connection = "connected";
@@ -1260,7 +1268,7 @@ export default function App() {
           const title = sessionsByDirRef.current[dir]?.find((s) => s.id === sid)?.title || "会话";
           const body =
             ev.type === "approval_required"
-              ? `Approval needed: ${String(ev.payload?.tool_name || "tool")}`
+              ? `需要审批：${String(ev.payload?.tool_name || "工具")}`
               : String(ev.payload?.question || "智能体有问题需要确认");
           void call("Notify", title, body, dir, sid).catch(() => {});
         }
@@ -1351,6 +1359,13 @@ export default function App() {
         if (tab.draft) continue;
         void loadRuntime(tab.directory, tab.sessionId, tab.key);
       }
+      call("TakePendingNotification")
+        .then((pending) => {
+          if (pending?.directory && pending?.session) {
+            openSession(pending.directory, pending.session);
+          }
+        })
+        .catch(() => {});
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1392,7 +1407,7 @@ export default function App() {
   const activeTab = tabs.find((t) => t.key === activeKey) || null;
   const activeRuntime = activeTab ? runtimes[activeTab.key] || null : null;
   const activeDirSessions = sessionsByDir[activeDir] || [];
-  const activeFolder = workspaces.find((w) => w.directory === activeDir) || null;
+  const activeFolder = workspaces.find((w) => sameDir(w.directory, activeDir)) || null;
   const activeStatus: WorkspaceStatus | null = activeFolder?.status || null;
   const sessionDir = activeTab?.directory || activeDir;
   const activeSession: Session | null = activeTab?.sessionId
@@ -1420,8 +1435,6 @@ export default function App() {
       ? draftCfg.mode || settingsDefaults?.permissionsMode
       : activeRuntime?.mode || activeSession?.permission_mode || settingsDefaults?.permissionsMode,
   );
-  const modelLabel = currentModel ? `${currentModel.provider}/${currentModel.model}` : "";
-
   // Cumulative session usage for the status bar (unified with ContextPanel).
   useEffect(() => {
     const tab = activeTab;

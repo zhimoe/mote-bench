@@ -226,6 +226,7 @@ func Run(frontend fs.FS, opts Options) {
 			var images []mote.ImageAttachment
 			var files []PickedAttachment
 			for _, path := range event.Paths {
+				desktop.authorizeAttachment(path)
 				if _, ok := imageMime(path); ok {
 					if item, err := desktop.FileToImageAttachment(path); err == nil {
 						images = append(images, item)

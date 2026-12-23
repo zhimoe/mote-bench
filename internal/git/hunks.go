@@ -35,7 +35,7 @@ func Hunks(ctx context.Context, dir, file string) ([]Hunk, error) {
 	}
 	parts := strings.Split(raw, "\n@@ ")
 	if len(parts) < 2 {
-		return nil, nil
+		return []Hunk{}, nil
 	}
 	if strings.Contains(parts[0], "\nold mode ") {
 		return nil, errors.New("review mode changes separately")

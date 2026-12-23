@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
-import { Brain, Check, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { Brain, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { call } from "../../bridge";
 import { cx, relativeTime } from "../../lib/format";
 import type { Memory } from "../../types";

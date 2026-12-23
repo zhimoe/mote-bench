@@ -527,10 +527,22 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
     };
   }, []);
 
-  // Make sure the resize cursor is never left behind.
+  // Make sure the resize cursor, xterm instances, rAF handles, and PTYs are cleaned up on unmount.
   useEffect(
     () => () => {
       document.body.classList.remove("term-resizing");
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
+      const entries = Array.from(instRef.current.entries());
+      instRef.current.clear();
+      for (const [id, inst] of entries) {
+        try { inst.dataDisp?.dispose(); } catch { /* ignore */ }
+        try { inst.selDisp?.dispose(); } catch { /* ignore */ }
+        try { inst.term.dispose(); } catch { /* ignore */ }
+        void call("TerminalClose", id).catch(() => {});
+      }
     },
     [],
   );

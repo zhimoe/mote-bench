@@ -180,12 +180,16 @@ func TestDesktopMoteIntegration(t *testing.T) {
 		t.Fatalf("new session default mode = %q, want auto", sess.PermissionMode)
 	}
 
-	// Attachments: picked files are uploaded into the session workspace so the
-	// agent can read them with its tools instead of inlining their contents.
+	// Attachments: unpicked host paths outside workspace are rejected; picked
+	// files are authorized and uploaded into the session workspace.
 	attachPath := filepath.Join(tmp, "notes.txt")
 	if err := os.WriteFile(attachPath, []byte("attachment body\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.UploadAttachment(ctx, folder.Directory, sess.ID, attachPath); err == nil {
+		t.Fatal("UploadAttachment unexpectedly allowed unauthorized external path")
+	}
+	d.authorizeAttachment(attachPath)
 	art, err := d.UploadAttachment(ctx, folder.Directory, sess.ID, attachPath)
 	if err != nil {
 		t.Fatalf("UploadAttachment: %v", err)

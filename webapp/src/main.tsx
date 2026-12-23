@@ -1,4 +1,4 @@
-import React from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles/tokens.css";
@@ -47,4 +47,36 @@ try {
   /* defaults from index.html */
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class RootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[RootErrorBoundary]", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    const msg = this.state.error.stack || this.state.error.message || String(this.state.error);
+    return (
+      <div style={{ padding: 32, fontFamily: "system-ui, sans-serif", maxWidth: 680, margin: "40px auto" }}>
+        <h2 style={{ marginBottom: 8 }}>界面渲染出现异常</h2>
+        <p style={{ opacity: 0.75, marginBottom: 16 }}>应用遇到了未预期的渲染错误，您可以重新加载界面或复制错误信息用于排障。</p>
+        <pre style={{ padding: 12, borderRadius: 8, background: "rgba(128,128,128,0.12)", overflow: "auto", maxHeight: 240, fontSize: 12 }}>{msg}</pre>
+        <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+          <button type="button" onClick={() => window.location.reload()}>重新加载界面</button>
+          <button type="button" onClick={() => void navigator.clipboard?.writeText(msg).catch(() => {})}>复制错误信息</button>
+        </div>
+      </div>
+    );
+  }
+}
+
+createRoot(document.getElementById("root")!).render(
+  <RootErrorBoundary>
+    <App />
+  </RootErrorBoundary>,
+);

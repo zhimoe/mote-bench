@@ -1,15 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUpRight,
   Brain,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
-  CircleDashed,
   Copy,
   GitFork,
   History,
@@ -28,7 +26,6 @@ import {
   formatCost,
   formatDuration,
   formatNumber,
-  relativeTime,
 } from "../lib/format";
 import {
   buildTimeline,
@@ -43,15 +40,12 @@ import { toolActivitySummary, toolArgSummary, toolDisplayName, toolFocusPhrase }
 import type {
   CustomCommandView,
   SkillRecord,
-  History as HistoryT,
-  Message,
   ModelsReport,
   PlanItem,
   PromptRequest,
   ProvidersState,
   RewindPreview,
   Session,
-  SessionState,
   WorkspaceStatus,
 } from "../types";
 import { Composer } from "./Composer";
@@ -59,7 +53,7 @@ import { DraftHero, MoteOrb } from "./DraftHero";
 import { MessageAttachments } from "./AttachmentCards";
 import { splitAttachments } from "../lib/attachments";
 import { AskCard, ApprovalCard } from "./InteractionCards";
-import { Markdown, Modal, Spinner, toast, toastError, confirmAction } from "./ui";
+import { Markdown, Modal, Spinner, toast, toastError } from "./ui";
 import { ToolCard } from "./ToolCard";
 
 export interface ChatViewProps {

@@ -85,12 +85,12 @@ func TestDamage(t *testing.T) {
 			if err = os.WriteFile(l.path, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = l.Query(Filter{}); !errors.Is(err, corrupt) {
+			if _, err = l.Query(Filter{}); !errors.Is(err, errCorrupt) {
 				t.Fatal("accepted damage", err)
 			}
 			l = Open(dir)
 			l.Record("", "", "system", "test", "", "ok", "")
-			if _, err = l.Query(Filter{}); !errors.Is(err, corrupt) {
+			if _, err = l.Query(Filter{}); !errors.Is(err, errCorrupt) {
 				t.Fatal("accepted damage after restart", err)
 			}
 			after, err := os.ReadFile(l.path)

@@ -116,6 +116,7 @@ type Diff struct {
 	Status    string `json:"status"`
 	Additions int    `json:"additions"`
 	Deletions int    `json:"deletions"`
+	Untracked bool   `json:"untracked,omitempty"`
 }
 
 // Event carries transcript fragments and invalidations. History remains the

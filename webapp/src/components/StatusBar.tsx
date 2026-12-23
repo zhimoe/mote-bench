@@ -1,4 +1,3 @@
-import React from "react";
 import { Circle, Gauge, GitBranch, Lock } from "lucide-react";
 import { cx, formatCost, formatNumber } from "../lib/format";
 import type { RuntimeState } from "../lib/runtime";

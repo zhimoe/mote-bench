@@ -49,7 +49,6 @@ import {
   PanelLoading,
   SectionHead,
   errText,
-  isTablePath,
   parseDelimited,
   useResolvedTheme,
 } from "./shared";
@@ -489,14 +488,17 @@ export function FilesPanel({ dir, session: _session, onChanged, onInjectText }: 
     if (tab.text === tab.savedText) return;
     setSaving(path);
     const snapshotText = tab.text;
+    const gen = genRef.current;
     try {
       await call("SaveFile", dir, tab.path, tab.revision, snapshotText, null);
+      if (gen !== genRef.current) return;
       let pv: Preview | null = null;
       try {
         pv = await call("Preview", dir, tab.path);
       } catch {
         pv = null;
       }
+      if (gen !== genRef.current) return;
       updateTabs((prev) =>
         prev.map((t) => {
           if (t.path !== path) return t;

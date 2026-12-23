@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/zhimoe/mote-bench/internal/mote"
 	"github.com/zhimoe/mote-bench/internal/moteconfig"
@@ -29,22 +30,43 @@ func (d *Desktop) Providers() (moteconfig.ProvidersState, error) {
 	return d.config.Providers()
 }
 
-// SaveProvider persists a provider profile and recycles workspace servers so
-// the new credentials/endpoints apply immediately.
+func (d *Desktop) recycleIdleServers() {
+	if d.mote == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, dir := range d.mote.ActiveWorkspaces() {
+		if d.workspaceBusy(dir) {
+			// Avoid killing an active turn mid-flight; hot-reload what we can.
+			if srv := d.mote.Running(dir); srv != nil {
+				_ = srv.Client().Reload(ctx)
+			}
+			continue
+		}
+		d.mote.CloseDir(dir)
+	}
+}
+
+// SaveProvider persists a provider profile and recycles idle workspace servers so
+// the new credentials/endpoints apply without killing active turns.
 func (d *Desktop) SaveProvider(in moteconfig.ProviderInput) (moteconfig.ProvidersState, error) {
 	if err := d.config.SaveProvider(in); err != nil {
-		return d.config.Providers()
+		state, _ := d.config.Providers()
+		return state, err
 	}
 	d.record("", "", "provider.save", in.ID, nil)
-	d.mote.CloseAll()
+	d.recycleIdleServers()
 	return d.config.Providers()
 }
 
 func (d *Desktop) SetDefaultProvider(id string) (moteconfig.ProvidersState, error) {
 	if err := d.config.SetDefaultProvider(id); err != nil {
-		return d.config.Providers()
+		state, _ := d.config.Providers()
+		return state, err
 	}
-	d.mote.CloseAll()
+	d.record("", "", "provider.default", id, nil)
+	d.recycleIdleServers()
 	return d.config.Providers()
 }
 
@@ -58,10 +80,11 @@ func (d *Desktop) ReadSettings() (moteconfig.RuntimeSettings, error) {
 
 func (d *Desktop) SaveSettings(in moteconfig.RuntimeSettings) (moteconfig.RuntimeSettings, error) {
 	if err := d.config.SaveSettings(in); err != nil {
-		return d.config.ReadSettings()
+		state, _ := d.config.ReadSettings()
+		return state, err
 	}
 	d.record("", "", "settings.save", in.PermissionsMode+"/"+in.SandboxMode, nil)
-	d.mote.CloseAll()
+	d.recycleIdleServers()
 	return d.config.ReadSettings()
 }
 
@@ -69,10 +92,11 @@ func (d *Desktop) RawConfig() (string, error) { return d.config.RawConfig() }
 
 func (d *Desktop) SaveRawConfig(text string) (string, error) {
 	if err := d.config.SaveRawConfig(text); err != nil {
-		return d.config.RawConfig()
+		raw, _ := d.config.RawConfig()
+		return raw, err
 	}
 	d.record("", "", "settings.raw", "", nil)
-	d.mote.CloseAll()
+	d.recycleIdleServers()
 	return d.config.RawConfig()
 }
 
@@ -189,9 +213,12 @@ func (d *Desktop) mcpAuthCommand(ctx context.Context, dir, name, action string) 
 	if !info.Available || info.Path == "" {
 		return "", errors.New("Mote runtime is unavailable")
 	}
+	if strings.HasPrefix(name, "-") {
+		return "", errors.New("invalid MCP server name")
+	}
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
-	cmd := process.Command(runCtx, info.Path, "mcp", action, "--workspace", dir, name)
+	cmd := process.Command(runCtx, info.Path, "mcp", action, "--workspace", dir, "--", name)
 	out, err := cmd.CombinedOutput()
 	msg := strings.TrimSpace(string(out))
 	if err != nil {
@@ -528,7 +555,7 @@ func (d *Desktop) SetSkillEnabled(ctx context.Context, dir, name string, enabled
 	}
 	d.record(dir, "", "skill.toggle", fmt.Sprintf("%s=%v", name, enabled), nil)
 	if d.mote != nil {
-		d.mote.CloseAll()
+		d.recycleIdleServers()
 	}
 	return d.SkillsLibrary(ctx, dir)
 }
@@ -890,6 +917,9 @@ func (d *Desktop) SaveGlobalRules(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
+	if !isWithinDir(moteconfig.ConfigDir(), target) {
+		return errors.New("refusing to write global rules outside Mote config directory")
+	}
 	base := strings.TrimRight(stripMemoriesBlock(text), "\n")
 	mems, merr := d.readMemories()
 	if merr != nil {
@@ -916,10 +946,8 @@ func (d *Desktop) SaveGlobalRules(ctx context.Context, text string) error {
 	}
 	d.record("", "", "rules.global.save", "", nil)
 	// system_prompt_file lives in config.json and is read at process start;
-	// recycle workspace servers so the new global rules take effect.
-	if d.mote != nil {
-		d.mote.CloseAll()
-	}
+	// recycle idle workspace servers so active turns are not killed mid-flight.
+	d.recycleIdleServers()
 	return nil
 }
 
@@ -1094,13 +1122,15 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 		}
 	}
 	mem.Importance = effectiveMemoryImportance(mem.Importance)
+	d.memMu.Lock()
+	defer d.memMu.Unlock()
 	list, err := d.readMemories()
 	if err != nil {
 		return Memory{}, err
 	}
 	now := time.Now().UnixMilli()
 	if mem.ID == "" {
-		mem.ID = fmt.Sprintf("mem-%d", now)
+		mem.ID = "mem-" + uuid.New().String()
 		mem.CreatedAt = now
 	}
 	mem.UpdatedAt = now
@@ -1132,11 +1162,14 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 		return Memory{}, err
 	}
 	d.record("", "", "memory.save", mem.ID, nil)
+	d.reloadActiveServers(context.Background())
 	return mem, nil
 }
 
 // DeleteMemory removes a memory by ID.
 func (d *Desktop) DeleteMemory(id string) error {
+	d.memMu.Lock()
+	defer d.memMu.Unlock()
 	list, err := d.readMemories()
 	if err != nil {
 		return err
@@ -1157,6 +1190,7 @@ func (d *Desktop) DeleteMemory(id string) error {
 		return err
 	}
 	d.record("", "", "memory.delete", id, nil)
+	d.reloadActiveServers(context.Background())
 	return nil
 }
 
@@ -1363,18 +1397,6 @@ func (d *Desktop) DeleteCustomCommand(ctx context.Context, dir, scope, name stri
 	d.reloadActiveServers(ctx)
 	return nil
 }
-
-// skillDirRoots lists all skill directories Mote scans (for display in the UI).
-func skillDirRoots() []string {
-	home, _ := os.UserHomeDir()
-	roots := []string{filepath.Join(moteconfig.ConfigDir(), "skills")}
-	if home != "" {
-		roots = append(roots, filepath.Join(home, ".agents", "skills"))
-	}
-	return roots
-}
-
-var _ = fmt.Sprintf
 
 // v2 had a single marker, so missing legacy names are intentional deletions.
 // Only migrate a legacy document when it matches a known shipped version.

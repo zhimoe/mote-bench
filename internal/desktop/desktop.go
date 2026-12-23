@@ -46,6 +46,10 @@ type Desktop struct {
 	pageReady   bool
 	pendingOpen *notifyRef
 
+	attachMu           sync.Mutex
+	allowedAttachments map[string]time.Time
+	memMu              sync.Mutex
+
 	watchMu     sync.Mutex
 	watchers    map[string]*sessionWatcher
 	watchCtx    context.Context
@@ -115,7 +119,7 @@ func (d *Desktop) WorkspaceStatus(ctx context.Context, directory string) (Worksp
 	if err != nil {
 		return WorkspaceStatus{}, err
 	}
-	status := WorkspaceStatus{Trusted: folder.Trusted, ProjectConfig: hasProjectConfig(directory), ProjectFiles: []string{}}
+	status := WorkspaceStatus{Remotes: []string{}, Trusted: folder.Trusted, ProjectConfig: hasProjectConfig(directory), ProjectFiles: []string{}}
 	for _, rel := range projectConfigPaths() {
 		if _, err := os.Stat(filepath.Join(directory, rel)); err == nil {
 			status.ProjectFiles = append(status.ProjectFiles, rel)
@@ -272,10 +276,79 @@ func (d *Desktop) OpenLink(address string) error {
 }
 
 func (d *Desktop) OpenPath(path string) error {
-	if strings.TrimSpace(path) == "" {
+	target := strings.TrimSpace(path)
+	if target == "" {
 		return errors.New("path is empty")
 	}
-	return mygo.Shell.OpenPath(path)
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("OpenPath only opens allowlisted directories")
+	}
+	if !d.isAllowedOpenDir(target) {
+		return errors.New("directory is outside allowed paths")
+	}
+	return mygo.Shell.OpenPath(target)
+}
+
+func isWithinDir(base, target string) bool {
+	if strings.TrimSpace(base) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return false
+	}
+	if realBase, err := filepath.EvalSymlinks(absBase); err == nil {
+		absBase = realBase
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	if realTarget, err := filepath.EvalSymlinks(absTarget); err == nil {
+		absTarget = realTarget
+	} else if realParent, perr := filepath.EvalSymlinks(filepath.Dir(absTarget)); perr == nil {
+		absTarget = filepath.Join(realParent, filepath.Base(absTarget))
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func (d *Desktop) isAllowedOpenDir(dir string) bool {
+	if isWithinDir(moteconfig.ConfigDir(), dir) {
+		return true
+	}
+	if d.config != nil {
+		if settings, err := d.config.ReadSettings(); err == nil {
+			if p := strings.TrimSpace(settings.WebBrowserProfileDir); p != "" && isWithinDir(p, dir) {
+				return true
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, base := range []string{
+			filepath.Join(home, ".local", "share", "mote"),
+			filepath.Join(home, "Library", "Application Support", "mote"),
+		} {
+			if isWithinDir(base, dir) {
+				return true
+			}
+		}
+	}
+	if d.folders != nil {
+		for _, f := range d.folders.List() {
+			if isWithinDir(f.Directory, dir) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SaveTextFile prompts for a destination and writes UTF-8 text content.
@@ -314,6 +387,13 @@ func (d *Desktop) ListFiles(ctx context.Context, dir string) ([]string, error) {
 func (d *Desktop) TerminalOpen(dir string, cols, rows int) (terminal.SessionInfo, error) {
 	if d.terminals == nil {
 		return terminal.SessionInfo{}, errors.New("terminal manager unavailable")
+	}
+	if strings.TrimSpace(dir) != "" {
+		folder, err := d.folders.Get(dir)
+		if err != nil {
+			return terminal.SessionInfo{}, err
+		}
+		dir = folder.Directory
 	}
 	return d.terminals.Open(dir, cols, rows)
 }
@@ -411,7 +491,7 @@ func (d *Desktop) Changes(ctx context.Context, dir, id string) (ChangeSet, error
 	for _, change := range changes {
 		out.Changes = append(out.Changes, agent.Diff{
 			File: change.File, Status: change.Status, Additions: change.Additions,
-			Deletions: change.Deletions, Patch: change.Patch,
+			Deletions: change.Deletions, Patch: change.Patch, Untracked: change.Untracked,
 		})
 	}
 	out.Branch, _ = git.Branch(ctx, dir)
@@ -630,9 +710,13 @@ func (d *Desktop) Checkpoints(ctx context.Context, dir, session string) ([]check
 		return nil, err
 	}
 	if d.checkpoints == nil || session == "" {
-		return nil, nil
+		return []checkpoint.Checkpoint{}, nil
 	}
-	return d.checkpoints.List(dir, session), nil
+	list := d.checkpoints.List(dir, session)
+	if list == nil {
+		return []checkpoint.Checkpoint{}, nil
+	}
+	return list, nil
 }
 
 func (d *Desktop) PreviewCheckpoint(ctx context.Context, dir, session, id string) (checkpoint.RestorePreview, error) {

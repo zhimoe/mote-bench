@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import DOMPurify from "dompurify";
 import { Code2, Download, Eye, ShieldCheck } from "lucide-react";
@@ -12,13 +12,17 @@ const OFFLINE_CSP =
 
 function injectSafeCSP(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_CSP}">`;
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${meta}`);
+  try {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]').forEach((el) => el.remove());
+    const metaEl = parsed.createElement("meta");
+    metaEl.setAttribute("http-equiv", "Content-Security-Policy");
+    metaEl.setAttribute("content", OFFLINE_CSP);
+    parsed.head.insertBefore(metaEl, parsed.head.firstChild);
+    return "<!doctype html>\n" + parsed.documentElement.outerHTML;
+  } catch {
+    return `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${html}</body></html>`;
   }
-  if (/<html[^>]*>/i.test(html)) {
-    return html.replace(/<html[^>]*>/i, (m) => `${m}\n<head>${meta}</head>`);
-  }
-  return `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${html}</body></html>`;
 }
 
 function buildSvgDocument(svgSource: string, theme: "dark" | "light"): string {
@@ -44,6 +48,8 @@ async function exportContent(fileName: string, content: string): Promise<void> {
 }
 
 let mermaidSeq = 0;
+let mermaidQueue: Promise<void> = Promise.resolve();
+let lastMermaidTheme: string | null = null;
 
 export function MermaidFrame({
   code,
@@ -58,20 +64,26 @@ export function MermaidFrame({
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const onRenderedRef = useRef(onRenderedSvg);
+  onRenderedRef.current = onRenderedSvg;
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError(null);
-    (async () => {
+    const run = async () => {
       try {
         const mod = await import("mermaid");
         const mermaid = mod.default;
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: theme === "dark" ? "dark" : "default",
-        });
+        const mmdTheme = theme === "dark" ? "dark" : "default";
+        if (lastMermaidTheme !== mmdTheme) {
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            theme: mmdTheme,
+          });
+          lastMermaidTheme = mmdTheme;
+        }
         const id = `mote-mmd-${++mermaidSeq}`;
         const result = await mermaid.render(id, code.trim());
         const cleanSvg = DOMPurify.sanitize(result.svg, {
@@ -79,7 +91,7 @@ export function MermaidFrame({
         });
         if (!alive) return;
         setSvg(cleanSvg);
-        onRenderedSvg?.(cleanSvg);
+        onRenderedRef.current?.(cleanSvg);
       } catch (e) {
         if (!alive) return;
         setSvg("");
@@ -87,11 +99,12 @@ export function MermaidFrame({
       } finally {
         if (alive) setLoading(false);
       }
-    })();
+    };
+    mermaidQueue = mermaidQueue.then(run, run);
     return () => {
       alive = false;
     };
-  }, [code, theme, onRenderedSvg]);
+  }, [code, theme]);
 
   const doc = useMemo(() => (svg ? buildSvgDocument(svg, theme) : ""), [svg, theme]);
 

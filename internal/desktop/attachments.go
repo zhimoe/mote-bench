@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -100,13 +101,82 @@ func (d *Desktop) readAttachment(path string) (PickedAttachment, error) {
 	return out, nil
 }
 
-// UploadAttachment copies a picked file into the session workspace through
-// Mote's uploads API. The returned artifact carries a workspace-relative path
-// the agent can read with its normal tools; the transcript only receives a
-// short attachment manifest instead of the file contents.
+func canonicalAttachmentPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real), nil
+	}
+	return filepath.Clean(abs), nil
+}
+
+func (d *Desktop) authorizeAttachment(path string) {
+	canon, err := canonicalAttachmentPath(path)
+	if err != nil {
+		return
+	}
+	d.attachMu.Lock()
+	defer d.attachMu.Unlock()
+	if d.allowedAttachments == nil {
+		d.allowedAttachments = make(map[string]time.Time)
+	}
+	now := time.Now()
+	for k, exp := range d.allowedAttachments {
+		if now.After(exp) {
+			delete(d.allowedAttachments, k)
+		}
+	}
+	d.allowedAttachments[canon] = now.Add(30 * time.Minute)
+}
+
+func (d *Desktop) isAuthorizedAttachment(path string) bool {
+	canon, err := canonicalAttachmentPath(path)
+	if err != nil {
+		return false
+	}
+	d.attachMu.Lock()
+	exp, ok := d.allowedAttachments[canon]
+	d.attachMu.Unlock()
+	return ok && time.Now().Before(exp)
+}
+
+func (d *Desktop) isPathInAnyWorkspace(path string) bool {
+	if d.folders == nil {
+		return false
+	}
+	canon, err := canonicalAttachmentPath(path)
+	if err != nil {
+		return false
+	}
+	for _, f := range d.folders.List() {
+		if isWithinDir(f.Directory, canon) {
+			return true
+		}
+	}
+	return false
+}
+
+// UploadAttachment copies a picked or workspace-scoped file into the session
+// workspace through Mote's uploads API.
 func (d *Desktop) UploadAttachment(ctx context.Context, dir, id, path string) (artifact mote.Artifact, opErr error) {
 	defer func() { d.record(dir, id, "attachment.upload", filepath.Base(path), opErr) }()
-	info, err := os.Stat(path)
+	if d.folders == nil {
+		return artifact, errors.New("workspace store unavailable")
+	}
+	folder, err := d.folders.Get(dir)
+	if err != nil {
+		return artifact, err
+	}
+	canon, err := canonicalAttachmentPath(path)
+	if err != nil {
+		return artifact, err
+	}
+	if !isWithinDir(folder.Directory, canon) && !d.isAuthorizedAttachment(canon) {
+		return artifact, errors.New("attachment path must be inside the workspace or chosen through the native file picker")
+	}
+	info, err := os.Stat(canon)
 	if err != nil {
 		return artifact, err
 	}
@@ -114,17 +184,17 @@ func (d *Desktop) UploadAttachment(ctx context.Context, dir, id, path string) (a
 		return artifact, errors.New("select a regular file")
 	}
 	if info.Size() > maxAttachmentBytes {
-		return artifact, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(path))
+		return artifact, fmt.Errorf("%s is larger than 8 MiB", filepath.Base(canon))
 	}
 	srv, err := d.serverFor(ctx, dir)
 	if err != nil {
 		return artifact, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(canon)
 	if err != nil {
 		return artifact, err
 	}
-	artifact, err = srv.Client().Upload(ctx, id, filepath.Base(path), raw)
+	artifact, err = srv.Client().Upload(ctx, id, filepath.Base(canon), raw)
 	if err != nil {
 		return mote.Artifact{}, err
 	}
@@ -151,6 +221,7 @@ func (d *Desktop) PickAttachments(ctx context.Context, dir string) ([]PickedAtta
 	}
 	out := make([]PickedAttachment, 0, len(paths))
 	for _, p := range paths {
+		d.authorizeAttachment(p)
 		item, err := d.readAttachment(p)
 		if err != nil {
 			return nil, err
@@ -160,13 +231,16 @@ func (d *Desktop) PickAttachments(ctx context.Context, dir string) ([]PickedAtta
 	return out, nil
 }
 
-// FileToAttachment reads one dragged/dropped path as a generic attachment.
+// FileToAttachment reads one workspace-scoped or picker-authorized path as an attachment.
 func (d *Desktop) FileToAttachment(path string) (PickedAttachment, error) {
-	abs, err := filepath.Abs(path)
+	canon, err := canonicalAttachmentPath(path)
 	if err != nil {
 		return PickedAttachment{}, err
 	}
-	return d.readAttachment(abs)
+	if !d.isPathInAnyWorkspace(canon) && !d.isAuthorizedAttachment(canon) {
+		return PickedAttachment{}, errors.New("attachment path is outside registered workspaces")
+	}
+	return d.readAttachment(canon)
 }
 
 func imageMime(path string) (string, bool) {
@@ -186,6 +260,7 @@ func imageMime(path string) (string, bool) {
 func (d *Desktop) pickImageFiles(paths []string) ([]mote.ImageAttachment, error) {
 	items := make([]mote.ImageAttachment, 0, len(paths))
 	for _, path := range paths {
+		d.authorizeAttachment(path)
 		item, err := d.FileToImageAttachment(path)
 		if err != nil {
 			return nil, err

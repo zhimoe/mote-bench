@@ -286,9 +286,10 @@ func parseWorksheetXML(name string, raw []byte, shared []string) SheetPreview {
 				cellCol = nextCol
 				curVal.Reset()
 				for _, attr := range el.Attr {
-					if attr.Name.Local == "t" {
+					switch attr.Name.Local {
+					case "t":
 						cellType = attr.Value
-					} else if attr.Name.Local == "r" {
+					case "r":
 						if idx := colRefToIndex(attr.Value); idx >= 0 {
 							cellCol = idx
 						}

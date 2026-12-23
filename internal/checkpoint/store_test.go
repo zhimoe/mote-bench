@@ -82,7 +82,9 @@ func TestDeleteSessionCheckpoints(t *testing.T) {
 }
 
 func TestTokenIsStable(t *testing.T) {
-	if Token("/repo", "a") != Token("/repo", "a") {
+	first := Token("/repo", "a")
+	second := Token("/repo", "a")
+	if first != second {
 		t.Fatal("Token is not stable")
 	}
 	if Token("/repo", "a") == Token("/repo", "b") || Token("/repo", "a") == Token("/other", "a") {

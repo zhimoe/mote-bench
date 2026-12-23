@@ -40,16 +40,3 @@ func UnstageFile(ctx context.Context, dir, file string) error {
 	}
 	return err
 }
-
-// DiffCached returns the staged diff, used for the "staged" view.
-func DiffCached(ctx context.Context, dir string) (string, error) {
-	top, err := TopLevel(ctx, dir)
-	if err != nil {
-		return "", err
-	}
-	out, err := runRaw(ctx, top, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv")
-	if err != nil {
-		return "", err
-	}
-	return truncatePatch(out), nil
-}

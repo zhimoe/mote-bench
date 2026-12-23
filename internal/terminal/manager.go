@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,9 +195,6 @@ func (m *Manager) pump(sess *session) {
 				chunks <- cp
 			}
 			if err != nil {
-				if !errors.Is(err, io.EOF) {
-					// PTY closed or process exited.
-				}
 				return
 			}
 		}
@@ -319,35 +315,10 @@ func terminalEnv() []string {
 	out = append(out,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
-		"TERM_PROGRAM=Pi-Desk",
+		"TERM_PROGRAM=MoteBench",
 	)
 	if !hasLang && runtime.GOOS != "windows" {
 		out = append(out, "LANG=en_US.UTF-8")
 	}
-	if agentBin := piAgentBin(); agentBin != "" {
-		pathValue := agentBin + string(os.PathListSeparator) + os.Getenv("PATH")
-		replaced := false
-		for i, entry := range out {
-			if strings.HasPrefix(entry, "PATH=") || runtime.GOOS == "windows" && strings.HasPrefix(strings.ToUpper(entry), "PATH=") {
-				out[i] = "PATH=" + pathValue
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			out = append(out, "PATH="+pathValue)
-		}
-	}
 	return out
-}
-
-func piAgentBin() string {
-	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" {
-		return filepath.Join(dir, "bin")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".pi", "agent", "bin")
 }

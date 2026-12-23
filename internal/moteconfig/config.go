@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -563,8 +564,8 @@ func (s *Store) SaveProvider(in ProviderInput) error {
 			profile["requires_api_key"] = false
 		}
 	}
-	// Preserve fields owned by the CLI or raw config (headers, temperature, display_name).
-	for _, key := range []string{"headers", "temperature", "display_name"} {
+	// Preserve fields owned by the CLI or raw config (headers, temperature).
+	for _, key := range []string{"headers", "temperature"} {
 		if v, ok := existing[key]; ok {
 			profile[key] = v
 		}
@@ -683,10 +684,29 @@ func (s *Store) TestProvider(ctx context.Context, in ProviderInput) ProviderTest
 		result.Message = "Base URL and model are required"
 		return result
 	}
-	key := s.ResolveKey(in)
+	parsedBase, parseErr := url.Parse(base)
+	if parseErr != nil || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") || parsedBase.Host == "" {
+		result.Message = "Base URL must be a valid http or https URL"
+		return result
+	}
+	key := strings.TrimSpace(in.APIKey)
+	if key == "" {
+		// Only attach a stored credential when testing the provider's already-configured
+		// or builtin default URL so an untrusted BaseURL cannot exfiltrate stored keys.
+		allowedBase := ""
+		if isBuiltin {
+			allowedBase = strings.TrimRight(strings.TrimSpace(info.DefaultURL), "/")
+		}
+		if stored, ok := s.storedBaseURL(in.ID); ok && stored != "" {
+			allowedBase = strings.TrimRight(strings.TrimSpace(stored), "/")
+		}
+		if allowedBase != "" && strings.EqualFold(base, allowedBase) {
+			key = s.ResolveKey(in)
+		}
+	}
 	keyless := in.RequiresAPIKey != nil && !*in.RequiresAPIKey && kind != "anthropic" && kind != "deepseek"
-	if key == "" && !keyless && kind != "anthropic" {
-		result.Message = "No API key configured"
+	if key == "" && !keyless {
+		result.Message = "No API key configured (provide an API key when testing a modified Base URL)"
 		return result
 	}
 	var endpoint string
@@ -718,7 +738,13 @@ func (s *Store) TestProvider(ctx context.Context, in ProviderInput) ProviderTest
 		req.Header.Set(k, v)
 	}
 	start := time.Now()
-	resp, err := http.DefaultClient.Do(req)
+	testClient := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := testClient.Do(req)
 	result.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		result.Message = err.Error()
@@ -811,6 +837,45 @@ func sliceStrings(v any) []string {
 	return out
 }
 
+var defaultProtectedPaths = []string{
+	"~/.ssh/**",
+	"~/.aws/**",
+	"~/.gnupg/**",
+	"~/.config/mote/credentials.json",
+	".git/hooks/**",
+}
+
+func (s *Store) storedBaseURL(id string) (string, bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readObject(s.path)
+	if err != nil {
+		return "", false
+	}
+	profiles, _ := raw["profiles"].(map[string]any)
+	if prof, ok := profiles[id].(map[string]any); ok {
+		if u := strings.TrimSpace(stringVal(prof, "base_url")); u != "" {
+			return u, true
+		}
+	}
+	creds := readCredentials()
+	if c, ok := creds.Providers[id]; ok && strings.TrimSpace(c.BaseURL) != "" {
+		return strings.TrimSpace(c.BaseURL), true
+	}
+	return "", false
+}
+
+func mapOrEmpty(v any) map[string]any {
+	if m, ok := v.(map[string]any); ok && m != nil {
+		return m
+	}
+	return map[string]any{}
+}
+
 func allowPrivateNetValue(perm map[string]any) bool {
 	if v, ok := perm["allow_private_net"].(bool); ok {
 		return v
@@ -894,6 +959,9 @@ func (s *Store) ReadSettings() (RuntimeSettings, error) {
 	if out.Deny == nil {
 		out.Deny = []string{}
 	}
+	if _, ok := perm["protected_paths"]; !ok {
+		out.ProtectedPaths = slices.Clone(defaultProtectedPaths)
+	}
 	if out.ProtectedPaths == nil {
 		out.ProtectedPaths = []string{}
 	}
@@ -924,26 +992,30 @@ func (s *Store) SaveSettings(in RuntimeSettings) error {
 	if err != nil {
 		return err
 	}
-	raw["permissions"] = map[string]any{
-		"mode": mode, "allow": nonNil(in.Allow), "ask": nonNil(in.Ask), "deny": nonNil(in.Deny),
-		"protected_paths":   nonNil(in.ProtectedPaths),
-		"allow_private_net": in.AllowPrivateNet,
-	}
-	raw["sandbox"] = map[string]any{
-		"mode": sandboxMode, "require": in.SandboxRequire, "no_network": in.SandboxNoNetwork,
-		"write_roots": nonNil(in.WriteRoots),
-	}
-	prevAgent, _ := raw["agent"].(map[string]any)
-	agentObj := map[string]any{
-		"max_turns": in.MaxTurns, "turn_timeout_sec": in.TurnTimeoutSec, "max_cost_usd": in.MaxCostUSD,
-		"compact_threshold": in.CompactThreshold, "max_parallel_agents": in.MaxParallelAgents,
-		"max_subagent_depth": in.MaxSubagentDepth, "max_parallel_tools": in.MaxParallelTools,
-	}
-	for _, key := range []string{"system_prompt_file"} {
-		if v, ok := prevAgent[key]; ok {
-			agentObj[key] = v
-		}
-	}
+	permObj := maps.Clone(mapOrEmpty(raw["permissions"]))
+	permObj["mode"] = mode
+	permObj["allow"] = nonNil(in.Allow)
+	permObj["ask"] = nonNil(in.Ask)
+	permObj["deny"] = nonNil(in.Deny)
+	permObj["protected_paths"] = nonNil(in.ProtectedPaths)
+	permObj["allow_private_net"] = in.AllowPrivateNet
+	raw["permissions"] = permObj
+
+	sandboxObj := maps.Clone(mapOrEmpty(raw["sandbox"]))
+	sandboxObj["mode"] = sandboxMode
+	sandboxObj["require"] = in.SandboxRequire
+	sandboxObj["no_network"] = in.SandboxNoNetwork
+	sandboxObj["write_roots"] = nonNil(in.WriteRoots)
+	raw["sandbox"] = sandboxObj
+
+	agentObj := maps.Clone(mapOrEmpty(raw["agent"]))
+	agentObj["max_turns"] = in.MaxTurns
+	agentObj["turn_timeout_sec"] = in.TurnTimeoutSec
+	agentObj["max_cost_usd"] = in.MaxCostUSD
+	agentObj["compact_threshold"] = in.CompactThreshold
+	agentObj["max_parallel_agents"] = in.MaxParallelAgents
+	agentObj["max_subagent_depth"] = in.MaxSubagentDepth
+	agentObj["max_parallel_tools"] = in.MaxParallelTools
 	raw["agent"] = agentObj
 	raw["show_thoughts"] = in.ShowThoughts
 	web, _ := raw["web"].(map[string]any)

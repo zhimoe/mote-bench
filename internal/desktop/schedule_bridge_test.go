@@ -26,7 +26,7 @@ func newBridgeTestDesktop(t *testing.T) (*Desktop, string) {
 	if err := os.WriteFile(dir+"/readme.txt", []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	folder, err := folders.Add(dir)
+	folder, err := folders.AddTrusted(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

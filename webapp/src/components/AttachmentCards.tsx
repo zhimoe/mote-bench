@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye } from "lucide-react";
 import { call } from "../bridge";
 import { attachmentLabel, isPdfAttachment } from "../lib/attachments";
@@ -8,18 +8,16 @@ import { Modal, Spinner } from "./ui";
 import { SpreadsheetPreview } from "./panels/SpreadsheetPreview";
 import { SandboxedPreview } from "./panels/SandboxedPreview";
 
-function dataUrlToBlobUrl(dataUrl: string): string {
-  const comma = dataUrl.indexOf(",");
-  if (comma < 0) return dataUrl;
-  const meta = dataUrl.slice(5, comma);
-  const mime = meta.split(";")[0] || "application/octet-stream";
-  const isBase64 = /;base64/i.test(meta);
-  const raw = dataUrl.slice(comma + 1);
-  if (!isBase64) return URL.createObjectURL(new Blob([decodeURIComponent(raw)], { type: mime }));
+function pdfDataUrlToBlobUrl(dataUrl: string): string {
+  const prefix = "data:application/pdf;base64,";
+  if (!dataUrl.toLowerCase().startsWith(prefix)) {
+    throw new Error("Unsupported PDF preview payload");
+  }
+  const raw = dataUrl.slice(prefix.length);
   const bin = atob(raw);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 }
 
 function PdfFrame({ dataUrl, name }: { dataUrl: string; name: string }) {
@@ -27,17 +25,17 @@ function PdfFrame({ dataUrl, name }: { dataUrl: string; name: string }) {
   useEffect(() => {
     let objectUrl = "";
     try {
-      objectUrl = dataUrlToBlobUrl(dataUrl);
+      objectUrl = pdfDataUrlToBlobUrl(dataUrl);
       setUrl(objectUrl);
     } catch {
-      setUrl(dataUrl);
+      setUrl("");
     }
     return () => {
       if (objectUrl.startsWith("blob:")) URL.revokeObjectURL(objectUrl);
     };
   }, [dataUrl]);
-  if (!url) return null;
-  return <iframe className="att-preview-frame" src={url} title={name || "PDF 预览"} />;
+  if (!url) return <div className="art-preview-state"><span>无法安全预览该 PDF 文件</span></div>;
+  return <object className="att-preview-frame" data={url} type="application/pdf" aria-label={name || "PDF 预览"} />;
 }
 
 interface PreviewState {
@@ -65,24 +63,29 @@ export function MessageAttachments({
 }) {
   const [active, setActive] = useState<AttachmentMeta | null>(null);
   const [preview, setPreview] = useState<PreviewState>({ loading: false, error: null, data: null });
+  const reqSeqRef = useRef(0);
 
   if (!items.length) return null;
 
   const openPreview = async (item: AttachmentMeta) => {
     if (!sessionId) return;
+    const seq = ++reqSeqRef.current;
     setActive(item);
     setPreview({ loading: true, error: null, data: null });
     try {
       const data = item.id
         ? await call("ArtifactPreview", dir, sessionId, item.id)
         : await call("WorkspaceAttachmentPreview", dir, item.path);
+      if (reqSeqRef.current !== seq) return;
       setPreview({ loading: false, error: null, data });
     } catch (e) {
+      if (reqSeqRef.current !== seq) return;
       setPreview({ loading: false, error: errorText(e), data: null });
     }
   };
 
   const closePreview = () => {
+    reqSeqRef.current++;
     setActive(null);
     setPreview({ loading: false, error: null, data: null });
   };

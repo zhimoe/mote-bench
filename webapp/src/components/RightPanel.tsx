@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Bot, FolderTree, GitCompare, Layers, Package, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";

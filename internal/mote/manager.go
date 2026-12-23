@@ -129,6 +129,7 @@ type Manager struct {
 	customPath     string
 	extraEnv       func() []string
 	servers        map[string]*Server
+	starting       map[string]*sync.Mutex
 	installing     sync.Mutex
 	info           *BinaryInfo
 	browserRuntime os.FileInfo
@@ -139,7 +140,22 @@ func NewManager(dataDir, resourcesDir string) *Manager {
 		dataDir:      dataDir,
 		resourcesDir: resourcesDir,
 		servers:      make(map[string]*Server),
+		starting:     make(map[string]*sync.Mutex),
 	}
+}
+
+func (m *Manager) startLock(abs string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.starting == nil {
+		m.starting = make(map[string]*sync.Mutex)
+	}
+	lk := m.starting[abs]
+	if lk == nil {
+		lk = &sync.Mutex{}
+		m.starting[abs] = lk
+	}
+	return lk
 }
 
 func (m *Manager) SetBinary(path string) {
@@ -229,12 +245,6 @@ func (m *Manager) resolve(ctx context.Context) BinaryInfo {
 
 	info := BinaryInfo{Archive: fileExists(archivePath(resourcesDir))}
 	info.BundledVersion = bundledVersion(resourcesDir)
-	if info.BundledVersion != "" {
-		extracted := filepath.Join(runtimeRoot(dataDir), info.BundledVersion, "bin", "mote")
-		if runtime.GOOS == "windows" {
-			extracted += ".exe"
-		}
-	}
 
 	finish := func(path, source string) BinaryInfo {
 		info.Available = true
@@ -483,9 +493,10 @@ func (m *Manager) Server(ctx context.Context, dir string, trusted bool) (*Server
 		return nil, errors.New("Mote runtime is unavailable")
 	}
 	// Serialize starts per workspace so two callers never race two processes
-	// against the same serve lock.
-	m.installing.Lock()
-	defer m.installing.Unlock()
+	// against the same serve lock without stalling unrelated workspaces.
+	wsLock := m.startLock(abs)
+	wsLock.Lock()
+	defer wsLock.Unlock()
 	m.mu.Lock()
 	if existing := m.servers[abs]; existing != nil && existing.Alive() {
 		m.mu.Unlock()
@@ -589,7 +600,6 @@ func startServer(ctx context.Context, dir string, info BinaryInfo, extraEnv func
 		"--host", "127.0.0.1",
 		"--port", "0",
 		"--workspace", dir,
-		"--token", token,
 		"--files",
 		"--no-web",
 		"--print-ready",
@@ -601,12 +611,16 @@ func startServer(ctx context.Context, dir string, info BinaryInfo, extraEnv func
 	cmd := exec.Command(info.Path, args...)
 	hideConsole(cmd)
 	cmd.Dir = dir
-	cmd.Env = mergeEnv(os.Environ(), func() []string {
-		if extraEnv != nil {
-			return extraEnv()
+	extras := []string{"MOTE_SERVE_TOKEN=" + token}
+	if extraEnv != nil {
+		for _, kv := range extraEnv() {
+			if !trusted && (strings.HasPrefix(kv, "DESK_SCHEDULER_URL=") || strings.HasPrefix(kv, "DESK_SCHEDULER_TOKEN=")) {
+				continue
+			}
+			extras = append(extras, kv)
 		}
-		return nil
-	}())
+	}
+	cmd.Env = mergeEnv(os.Environ(), extras)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -762,6 +776,9 @@ func (m *Manager) BrowserControl(ctx context.Context, action, arg string) (Brows
 	}
 	args := []string{"browser", action}
 	if arg != "" {
+		if strings.HasPrefix(arg, "-") {
+			return BrowserResult{}, errors.New("invalid browser control argument")
+		}
 		args = append(args, arg)
 	}
 	c, cancel := context.WithTimeout(ctx, 35*time.Second)

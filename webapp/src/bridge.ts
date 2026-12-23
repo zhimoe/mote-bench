@@ -29,19 +29,40 @@ export async function call<K extends keyof DesktopApi>(
   return (m.mockCall as any)(String(method), ...args);
 }
 
-export function on(event: string, handler: (payload: any) => void): () => void {
-  if (window.mygo) {
-    window.mygo.on(event, handler);
-    return () => {
-      /* mygo has no off; listeners live for the page lifetime */
-    };
+const listeners = new Map<string, Set<(payload: any) => void>>();
+const registeredNativeEvents = new Set<string>();
+const registeredMockEvents = new Set<string>();
+
+function dispatchEvent(event: string, payload: any) {
+  const set = listeners.get(event);
+  if (!set) return;
+  for (const fn of Array.from(set)) {
+    try {
+      fn(payload);
+    } catch (err) {
+      console.error(`[bridge] listener error on ${event}:`, err);
+    }
   }
-  let disposed = false;
-  void mock().then((m) => {
-    if (!disposed) m.mockOn(event, handler);
-  });
+}
+
+export function on(event: string, handler: (payload: any) => void): () => void {
+  let set = listeners.get(event);
+  if (!set) {
+    set = new Set();
+    listeners.set(event, set);
+  }
+  set.add(handler);
+  if (window.mygo) {
+    if (!registeredNativeEvents.has(event)) {
+      registeredNativeEvents.add(event);
+      window.mygo.on(event, (payload: any) => dispatchEvent(event, payload));
+    }
+  } else if (!registeredMockEvents.has(event)) {
+    registeredMockEvents.add(event);
+    void mock().then((m) => m.mockOn(event, (payload: any) => dispatchEvent(event, payload)));
+  }
   return () => {
-    disposed = true;
+    listeners.get(event)?.delete(handler);
   };
 }
 

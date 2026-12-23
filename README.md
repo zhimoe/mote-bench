@@ -46,7 +46,7 @@
 - **左侧边栏**：工作区切换菜单、新建任务、会话列表（分组 / 搜索 / 右键菜单）或工作区文件搜索。
 - **顶部栏**：会话标签页与新建标签 `+`；右侧只保留当前分支、集成终端、工具面板开关与命令面板。
 - **右侧工具面板**：工作区工具的唯一入口，分 5 个页签——Context（上下文 / 用量 / 计划 / 检查点）、Changes（Git 暂存与提交 / 会话快照 Diff）、Files（文件树 + CodeMirror 编辑器）、Artifacts（产物预览）、Agents（子代理）。
-- **设计语言**：默认浅色为「招行红（#C7000B）+ 白色」——纯白面板、浅灰画布、墨色文字、招行红强调色；深色为主题石墨灰 + 招行红强调；所有表面、边框、阴影、圆角、按钮、输入、菜单与终端均取自同一套设计 token；无毛玻璃、无霓虹渐变、深色主题不使用装饰性渐变；macOS 与 niya-bench 一致：使用 MyGo `TitleBarHidden` + `TrafficLightPosition {15, 16}` 放置原生红黄绿按钮，并结合 `--mygo-titlebar-*` CSS 变量让导航轨与工作区图标自动避开按钮。
+- **设计语言**：默认浅色为「招行红（#C7000B）+ 白色」——纯白面板、浅灰画布、墨色文字、招行红强调色；深色为主题石墨灰 + 招行红强调；所有表面、边框、阴影、圆角、按钮、输入、菜单与终端均取自同一套设计 token；无毛玻璃、无霓虹渐变、深色主题不使用装饰性渐变；macOS 与 niya-bench 一致：使用 MyGo `TitleBarHidden` + `TrafficLightPosition {12, 16}` 放置原生红黄绿按钮，并结合 `--mygo-titlebar-*` CSS 变量让导航轨与工作区图标自动避开按钮。
 - **语言**：菜单、设置、命令面板、右键菜单、对话框与悬停提示全部为中文；错误信息等动态内容保持后端/模型原文。
 
 ## 架构
@@ -56,9 +56,9 @@
 │  WebView (React 19 + Vite + CodeMirror + xterm)                                      │
 │      │  window.mygo.call("Desktop.*")   ▲ sessionEvent / terminalData / imageDrop    │
 │      ▼                                   │                                          │
-│  Go Host (package main: Desktop, watchers, files, git, terminals, scheduler, audit) │
+│  Go Host (internal/desktop: Desktop, watchers, files, git, terminals, scheduler, audit) │
 │      │  m.config (config.json + credentials.json)                                    │
-│      │  m.mote.Manager ── per-workspace `mote serve --port 0 --token … --files`     │
+│      │  m.mote.Manager ── per-workspace `mote serve --port 0 --files` (MOTE_SERVE_TOKEN) │
 │      ▼                                   │                                          │
 │  Mote Kernel (HTTP + SSE, credentials shared with `mote` CLI)                        │
 └──────────────────────────────────────────────────────────────────────────────────────┘

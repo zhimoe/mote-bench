@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -7,9 +7,6 @@ import {
   Copy,
   Ellipsis,
   FileCode2,
-  FilePlus2,
-  FolderGit2,
-  FolderOpen,
   FolderPlus,
   GitFork,
   GitBranch,
@@ -17,7 +14,6 @@ import {
   Pin,
   PinOff,
   Plus,
-  RefreshCw,
   Search,
   ShieldCheck,
   ShieldOff,
@@ -112,7 +108,6 @@ export function Sidebar(props: SidebarProps) {
     activeSessionId,
     statusByKey,
     view,
-    onViewChange,
     onSelectSession,
     onNewTask,
     onSelectWorkspace,
@@ -139,7 +134,6 @@ export function Sidebar(props: SidebarProps) {
   const [statusFilter, setStatusFilter] = useState<"all" | "running" | "attention" | "done" | "archived">("all");
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hitsLoading, setHitsLoading] = useState(false);
-  const [hitsQuery, setHitsQuery] = useState("");
   const [menu, setMenu] = useState<{ session: Session; x: number; y: number } | null>(null);
   const [renameSession, setRenameSession] = useState<{ dir: string; id: string; title: string } | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -199,7 +193,6 @@ export function Sidebar(props: SidebarProps) {
     const q = sessionQuery.trim();
     if (q.length < 2) {
       setHits([]);
-      setHitsQuery("");
       setHitsLoading(false);
       return;
     }
@@ -210,11 +203,9 @@ export function Sidebar(props: SidebarProps) {
         const result = await call("SearchSessions", activeDir, q);
         if (req !== sessionsRequest.current) return;
         setHits(result || []);
-        setHitsQuery(q);
       } catch {
         if (req === sessionsRequest.current) {
           setHits([]);
-          setHitsQuery(q);
         }
       } finally {
         if (req === sessionsRequest.current) setHitsLoading(false);
