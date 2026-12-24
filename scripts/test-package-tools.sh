@@ -65,9 +65,18 @@ AGENT_BROWSER_SHA256="$(sha_of "$tmp/fixtures/ab.bin")" \
 [[ "$(cat "$tmp/resources/$target-$arch/tools/agent-browser${exe}")" == "#!/bin/sh"* ]]
 
 # A stale executable must be replaced even without --force.
+for tool in rg fd; do
+  printf stale > "$tmp/resources/$target-$arch/tools/$tool${exe}"
+done
+RG_SHA256="$(sha_of "$tmp/fixtures/rg.pkg")"
+FD_SHA256="$(sha_of "$tmp/fixtures/fd.pkg")"
+export RG_SHA256 FD_SHA256
 printf 'stale' > "$tmp/resources/$target-$arch/tools/agent-browser${exe}"
 AGENT_BROWSER_SHA256="$(sha_of "$tmp/fixtures/ab.bin")" \
   bash "$tmp/scripts/package-tools.sh" --os "$target" --arch "$arch"
+for tool in rg fd; do
+  cmp "$tmp/fixtures/$tool/$tool${exe}" "$tmp/resources/$target-$arch/tools/$tool${exe}"
+done
 cmp "$tmp/fixtures/ab.bin" "$tmp/resources/$target-$arch/tools/agent-browser${exe}"
 
 # 4. Tampered cache file must be rejected when forcing repackage.

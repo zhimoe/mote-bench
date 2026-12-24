@@ -161,7 +161,10 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		}
 		if name == "external" {
 			enter("保留本条草稿")
-			attach(write("../外部.txt", sentinel))
+			// Native drops deliver metadata directly. IPC may not read arbitrary external paths.
+			path := write("../外部.txt", sentinel)
+			eval(fmt.Sprintf(`window.dispatchEvent(new CustomEvent("mote:add-attachments",{detail:[{path:%q,name:"外部.txt",mimeType:"text/plain",size:%d}]}))`, path, len(sentinel)))
+			wait(`document.querySelector(".composer")?.innerText.includes("外部.txt")`, "external drop")
 			send()
 			wait(`document.querySelector(".toast-stack")?.innerText.includes("当前工作区") && document.querySelector(".composer-input").value==="保留本条草稿" && !!document.querySelector(".composer-file-chip")`, "external file rejected without draft loss")
 			return
@@ -279,7 +282,7 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		wait(`document.querySelector(".art-card-name")?.innerText==="report.txt"`, "published artifact")
 		eval(`document.querySelector(".art-card").click()`)
 		wait(`document.querySelector(".art-preview-body")?.innerText.includes("FILE_BODY_942587")`, "artifact preview")
-		eval(`document.querySelector('.art-card-actions [aria-label="保存产物"]').click()`)
+		eval(`document.querySelector('.art-preview-actions [aria-label="另存为"]').click()`)
 		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
 			data, err := os.ReadFile(filepath.Join(filepath.Dir(ws), "saved-report.txt"))
 			if err == nil && string(data) == sentinel {
@@ -404,7 +407,11 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		eval(`Array.from(document.querySelectorAll(".settings-nav-item")).find(b=>b.textContent.includes("扩展"))?.click()`)
 		wait(`!!document.querySelector(".ext-panel .ext-profile-path")`, "extensions panel")
 		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="true" && document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="true"`, "browser toggles")
-		custom := filepath.Join(filepath.Dir(ws), "custom-browser-profile")
+		eval(fmt.Sprintf(`(()=>{const el=document.querySelector(".ext-profile-box .ext-login-url");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"ftp://invalid");el.dispatchEvent(new Event("input",{bubbles:true}))})()`))
+		wait(`document.querySelector(".ext-login-url")?.value==="ftp://invalid"`, "invalid login url")
+		eval(`Array.from(document.querySelectorAll(".ext-profile-actions button")).find(b=>b.innerText.includes("打开工作台 Chrome"))?.click()`)
+		wait(`document.querySelector(".toast-stack")?.innerText.includes("请输入有效的 http 或 https 网址")`, "invalid login url rejected")
+		custom := filepath.Join(filepath.Dir(ws), "custom", "browser-profile")
 		eval(`document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]').click()`)
 		eval(`document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]').click()`)
 		eval(fmt.Sprintf(`(()=>{const el=document.querySelector('.ext-profile-box input.input-mono:not(.ext-login-url)');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,%q);el.dispatchEvent(new Event("input",{bubbles:true}))})()`, custom))
@@ -414,10 +421,6 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		wait(fmt.Sprintf(`document.querySelector(".ext-panel .ext-profile-path")?.innerText.trim()===%q && !document.querySelector(".ext-panel .sp-dirty")`, custom), "browser settings saved")
 		eval(`void (async()=>{const s=await window.mygo.call("Desktop.ReadSettings");const b=await window.mygo.call("Desktop.BrowserStatus");window.__b1={headed:s.webBrowserHeaded,persist:s.webBrowserPersistProfile,dir:s.webBrowserProfileDir,profileDir:b.profileDir}})().catch(e=>document.body.append(String(e)))`)
 		wait(fmt.Sprintf(`window.__b1 && window.__b1.headed===false && window.__b1.persist===false && window.__b1.dir===%q && window.__b1.profileDir===%q`, custom, custom), "browser settings persisted")
-		eval(fmt.Sprintf(`(()=>{const el=document.querySelector(".ext-profile-box .ext-login-url");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"ftp://invalid");el.dispatchEvent(new Event("input",{bubbles:true}))})()`))
-		wait(`document.querySelector(".ext-login-url")?.value==="ftp://invalid"`, "invalid login url")
-		eval(`Array.from(document.querySelectorAll(".ext-profile-actions button")).find(b=>b.innerText.includes("打开工作台 Chrome"))?.click()`)
-		wait(`document.querySelector(".toast-stack")?.innerText.includes("请输入有效的 http:// 或 https:// 网址")`, "invalid login url rejected")
 		reload()
 		wait(`!!document.querySelector(".composer-input")`, "composer after reload")
 		eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true }))`)
@@ -427,6 +430,10 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		wait(`document.querySelector('.ext-panel [role="switch"][aria-label="有头模式"]')?.getAttribute("aria-checked")==="false" && document.querySelector('.ext-panel [role="switch"][aria-label="持久化登录态"]')?.getAttribute("aria-checked")==="false"`, "browser toggles restored")
 		// Clear removes a populated profile directory and refuses unsafe targets (covered by host test).
 		if err := os.MkdirAll(filepath.Join(custom, "Default"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		// Mote only clears recognized Chrome roots. An empty directory must survive.
+		if err := os.WriteFile(filepath.Join(custom, "Local State"), []byte("{}"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(custom, "Default", "Cookies"), []byte("eval-cookie"), 0600); err != nil {
@@ -476,7 +483,10 @@ func runDesktopCase(t *testing.T, name string, eval func(string), wait func(stri
 		eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true, bubbles: true }))`)
 		wait(`!!document.querySelector(".term-drawer .xterm-rows")`, "terminal open")
 		wait(`((document.querySelector(".term-drawer .xterm-rows")?.innerText||"").includes("❯") || (document.querySelector(".term-drawer .xterm-rows")?.innerText||"").trim().length>8)`, "terminal prompt")
-		eval(`(()=>{const ta=document.querySelector(".term-drawer .xterm-helper-textarea");if(!ta)throw Error("missing terminal textarea");ta.focus();ta.dispatchEvent(new InputEvent("input",{data:"echo 'Error: drill-boom'\r",inputType:"insertText",bubbles:true}))})()`)
+		eval(`(()=>{const ta=document.querySelector(".term-drawer .xterm-helper-textarea");if(!ta)throw Error("missing terminal textarea");ta.focus();ta.dispatchEvent(new InputEvent("input",{data:"echo 'Error: drill-boom 中文 123'\r",inputType:"insertText",bubbles:true}))})()`)
+		wait(`document.querySelector(".term-drawer .xterm-rows")?.textContent.includes("drill-boom 中文 123")`, "mixed-width terminal text")
+		eval(`document.querySelector('[aria-label="最大化终端"]').click()`)
+		wait(`!!document.querySelector('[aria-label="恢复终端高度"]') && document.querySelector(".term-drawer .xterm-rows")?.textContent.includes("drill-boom 中文 123")`, "terminal text after resize")
 		wait(`!!document.querySelector(".term-drawer .term-error-pill .term-fix-btn.is-error")`, "terminal error pill")
 		eval(`document.querySelector(".term-drawer .term-error-pill .term-fix-btn.is-error").click()`)
 		wait(`document.querySelector(".composer-input")?.value.includes("检测到以下终端报错输出") && document.querySelector(".composer-input")?.value.includes("drill-boom")`, "terminal error injected")

@@ -182,12 +182,6 @@ function ensureTerminalBridge() {
   });
 }
 
-function terminalFontFamily(): string {
-  // Put pure ASCII-width monospace fonts first so xterm.js's cell-width probe
-  // in macOS WKWebView never measures a CJK or proportional fallback font.
-  return "'SFMono-Regular', 'SF Mono', Consolas, DuoCode, 'DejaVu Sans Mono', 'JetBrains Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace";
-}
-
 function decodeBase64(data: string): Uint8Array {
   const bin = atob(data);
   const len = bin.length;
@@ -286,7 +280,9 @@ export function TerminalDrawer({ open, onClose, dir, theme, height, onHeightChan
       cursorBlink: true,
       cursorStyle: "bar",
       cursorInactiveStyle: "outline",
-      fontFamily: terminalFontFamily(),
+      // WKWebView can resolve SF Mono differently in OffscreenCanvas and DOM.
+      // Keep proportional CJK fonts out of xterm's ASCII width measurement.
+      fontFamily: "Menlo, Consolas, DuoCode, 'DejaVu Sans Mono', 'Liberation Mono', monospace",
       fontSize: 13,
       fontWeight: "400",
       fontWeightBold: "600",

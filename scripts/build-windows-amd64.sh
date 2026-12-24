@@ -30,3 +30,4 @@ if [ "$need_skip" = "1" ]; then
 else
   go tool mygo build -platform windows/amd64 "$@"
 fi
+sh scripts/checksums.sh

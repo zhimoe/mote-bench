@@ -18,3 +18,4 @@ fi
 (cd webapp && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf "dist/darwin-$platform"
 go tool mygo build -platform "darwin/$platform" "$@"
+sh scripts/checksums.sh

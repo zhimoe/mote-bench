@@ -28,7 +28,11 @@ func writeRuntimeArchive(t *testing.T, path, version, binContent string) {
 		}
 	}
 	add("VERSION", 0o644, version+"\n")
-	add("bin/mote", 0o755, binContent)
+	binary := "bin/mote"
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	add(binary, 0o755, binContent)
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +56,9 @@ func TestInstallReextractsChangedArchiveWithSameVersion(t *testing.T) {
 	mgr := NewManager(dataDir, resDir)
 	extracted := filepath.Join(dataDir, "runtimes", "mote", "9.9.9", "bin", "mote")
 
+	if runtime.GOOS == "windows" {
+		extracted += ".exe"
+	}
 	writeRuntimeArchive(t, archive, "9.9.9", "#!/bin/sh\necho one\n")
 	if err := mgr.Install(t.Context(), false); err != nil {
 		t.Fatal(err)
@@ -112,5 +119,33 @@ func TestLegacyRuntimeNeverReceivesBrowserArgs(t *testing.T) {
 	data, err := os.ReadFile(log)
 	if err != nil || strings.Contains(string(data), "private") {
 		t.Fatalf("unexpected invocation %s %v", data, err)
+	}
+}
+
+func TestInvalidArchivePreservesInstalledRuntime(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "mote-runtime.tar.gz")
+	mgr := NewManager(filepath.Join(dir, "data"), dir)
+	writeRuntimeArchive(t, archive, "2.4.0", "original")
+	if err := mgr.Install(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(runtimeRoot(filepath.Join(dir, "data")), "2.4.0", ".archive-sha256")
+	original, err := os.ReadFile(stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{".", "..", "../other", `..\other`, "a/b", strings.Repeat("a", 257), "2.4.0"} {
+		content := "replacement"
+		if version == "2.4.0" {
+			content = ""
+		}
+		writeRuntimeArchive(t, archive, version, content)
+		if err := mgr.Install(t.Context(), true); err == nil {
+			t.Fatalf("accepted invalid archive with version %q", version)
+		}
+		if got, err := os.ReadFile(stamp); err != nil || string(got) != string(original) {
+			t.Fatalf("lost existing installation after %q: %v", version, err)
+		}
 	}
 }

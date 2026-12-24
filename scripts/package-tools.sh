@@ -188,8 +188,8 @@ yes_no() { [[ "$1" == "1" ]]; }
 
 install_tool() {
   local tool="$1" version="$2" repo="$3" tag="$4" asset="$5" binary="$6" dest="$7" local_override="$8" local_name="$9" expected_sha="${10:-}"
-  if [[ -x "$dest" && "$FORCE" -ne 1 && -z "$local_override" ]]; then
-    if [[ "$tool" == agent-browser ]] && ! verify_sha256 "$dest" "$asset" "$expected_sha" "$version"; then
+  if [[ "$tool" == agent-browser && -x "$dest" && "$FORCE" -ne 1 && -z "$local_override" ]]; then
+    if ! verify_sha256 "$dest" "$asset" "$expected_sha" "$version"; then
       echo "==> replacing stale agent-browser" >&2
     else
       echo "==> $tool already present: $dest"
@@ -214,12 +214,6 @@ install_tool() {
   fi
   if fetch_and_extract "$tool" "$version" "$asset" "$binary" "$dest" "$repo" "$tag" "$expected_sha"; then
     echo "==> packaged $tool $version -> $dest"
-    return 0
-  fi
-  if [[ "$tool" != agent-browser ]] && yes_no "$host_matches" && command -v "$local_name" >/dev/null 2>&1; then
-    echo "warning: download failed; falling back to local $tool" >&2
-    cp "$(command -v "$local_name")" "$dest"
-    chmod 755 "$dest"
     return 0
   fi
   echo "error: could not obtain $tool for $TARGET_OS/$TARGET_ARCH" >&2

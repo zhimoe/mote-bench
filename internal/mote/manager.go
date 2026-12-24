@@ -352,7 +352,13 @@ func bundledVersion(resourcesDir string) string {
 			if err != nil {
 				return ""
 			}
-			return strings.TrimSpace(string(raw))
+			// The version becomes the directory replaced on upgrade.
+			version := strings.TrimSpace(string(raw))
+			if len(raw) == 256 || !filepath.IsLocal(version) || version == "." ||
+				strings.ContainsAny(version, "/\\:\x00") || strings.HasSuffix(version, ".") {
+				return ""
+			}
+			return version
 		}
 	}
 }
@@ -371,7 +377,7 @@ func (m *Manager) Install(ctx context.Context, force bool) error {
 	}
 	version := bundledVersion(resourcesDir)
 	if version == "" {
-		return errors.New("bundled Mote archive has no VERSION file")
+		return errors.New("bundled Mote archive has a missing or invalid VERSION")
 	}
 	target := filepath.Join(runtimeRoot(dataDir), version)
 	binName := "bin/mote"
@@ -431,6 +437,9 @@ func (m *Manager) Install(ctx context.Context, force bool) error {
 				return err
 			}
 		case tar.TypeReg:
+			if hdr.Size > 512<<20 || (name == binName && hdr.Size == 0) {
+				return fmt.Errorf("invalid bundled runtime file size for %s", name)
+			}
 			if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 				return err
 			}
@@ -461,7 +470,9 @@ func (m *Manager) Install(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	_ = os.RemoveAll(target)
+	if err := os.RemoveAll(target); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, target); err != nil {
 		return err
 	}

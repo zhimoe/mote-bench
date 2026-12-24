@@ -324,6 +324,22 @@ func TestDesktopE2E(t *testing.T) {
 	wait(`!!document.querySelector('.term-drawer .xterm-rows')`, "terminal xterm mounted")
 	wait(`((document.querySelector('.term-drawer .xterm-rows')?.innerText || '').includes('❯') || (document.querySelector('.term-drawer .xterm-rows')?.innerText || '').trim().length > 8)`, "terminal shell prompt")
 	wait(`document.querySelector('.term-drawer') && getComputedStyle(document.querySelector('.term-drawer')).display !== 'none'`, "terminal visible")
+	// xterm sizes columns with OffscreenCanvas, but WKWebView draws DOM rows.
+	wait(`(() => {
+	  const rows = document.querySelector(".term-drawer .xterm-rows");
+	  const style = getComputedStyle(rows);
+	  const probe = document.createElement("span");
+	  probe.style.cssText = "position:absolute;white-space:pre;letter-spacing:normal";
+	  rows.appendChild(probe);
+	  const width = text => {
+	    probe.textContent = text.repeat(32);
+	    return probe.getBoundingClientRect().width / 32;
+	  };
+	  const narrow = width("i"), wide = width("W");
+	  probe.remove();
+	  const cell = wide + (parseFloat(style.letterSpacing) || 0);
+	  return narrow > 0 && Math.abs(narrow - wide) < 0.1 && Math.abs(cell - wide) <= 1;
+	})()`, "terminal monospace glyphs and cell width agree")
 	screenshot("terminal")
 	eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true, bubbles: true }))`)
 	time.Sleep(250 * time.Millisecond)
