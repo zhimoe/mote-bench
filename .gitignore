@@ -12,3 +12,7 @@ __pycache__/
 *.pyc
 
 /desktop-eval/results/
+
+# Generated offline copies of the Markdown guide
+/docs/MoteBench-使用介绍.html
+/docs/MoteBench-使用介绍.docx
