@@ -11,6 +11,12 @@ fi
 
 ./scripts/package-runtime.sh --os windows --arch amd64
 ./scripts/package-tools.sh --os windows --arch amd64
+# MoteBench's version always follows the bundled Mote runtime.
+mote_version="$(tar -xOzf resources/windows-amd64/mote-runtime.tar.gz ./VERSION | tr -d '\r\n')"
+if [ -z "$mote_version" ]; then
+  echo "Could not read Mote version from resources/windows-amd64/mote-runtime.tar.gz" >&2
+  exit 1
+fi
 (cd webapp && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf dist/windows-amd64
 
@@ -26,8 +32,8 @@ esac
 if [ "${MOTE_SKIP_INSTALLER:-}" = "1" ]; then need_skip=1; fi
 if [ "$need_skip" = "1" ]; then
   echo "NSIS (makensis) not available or MOTE_SKIP_INSTALLER=1 — building portable exe only." >&2
-  go tool mygo build -platform windows/amd64 -skip-installer "$@"
+  go tool mygo build -platform windows/amd64 -version "$mote_version" -skip-installer "$@"
 else
-  go tool mygo build -platform windows/amd64 "$@"
+  go tool mygo build -platform windows/amd64 -version "$mote_version" "$@"
 fi
 sh scripts/checksums.sh

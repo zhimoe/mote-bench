@@ -15,7 +15,13 @@ fi
 
 ./scripts/package-runtime.sh --os darwin --arch "$platform"
 ./scripts/package-tools.sh --os darwin --arch "$platform"
+# MoteBench's version always follows the bundled Mote runtime.
+mote_version="$(tar -xOzf "resources/darwin-$platform/mote-runtime.tar.gz" ./VERSION | tr -d '\r\n')"
+if [ -z "$mote_version" ]; then
+  echo "Could not read Mote version from resources/darwin-$platform/mote-runtime.tar.gz" >&2
+  exit 1
+fi
 (cd webapp && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf "dist/darwin-$platform"
-go tool mygo build -platform "darwin/$platform" "$@"
+go tool mygo build -platform "darwin/$platform" -version "$mote_version" "$@"
 sh scripts/checksums.sh

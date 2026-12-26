@@ -11,6 +11,8 @@
   </p>
 </div>
 
+[MoteBench 2.4.2](https://github.com/zhimoe/mote-bench/releases/tag/v2.4.2) 内置 Mote 2.4.2。最多同时打开 5 个会话标签页。打开第 6 个时，工作台会关闭最久未使用的标签页。右键点击要保留的标签，选择「关闭其他标签页」即可集中处理当前任务。
+
 在同一个窗口里把任务交给 [Mote](https://github.com/zhimoe/mote)，查看执行过程，审批命令，逐块审查代码，预览生成的文档和报表。安装包自带内核和常用工具，可与 Mote CLI 共用模型配置。
 
 ![MoteBench 工作台，左侧切换项目与会话，中间查看执行过程，右侧检查任务上下文](docs/images/01-workbench.png)
@@ -66,6 +68,6 @@ python3 desktop-eval/run.py
 | macOS 本机架构 | `./scripts/build-macos.sh` | 应用和 DMG |
 | Windows x64 | `./scripts/build-windows-amd64.sh` | 便携目录和 NSIS 安装包 |
 
-两个脚本都会重新构建前端和相邻工作树中的 Mote，也可用 `MOTE_BIN` 指定目标平台的内核。跨平台构建 Windows 安装包需要 `makensis`。缺少该工具或设置 `MOTE_SKIP_INSTALLER=1` 时只生成便携目录。
+两个脚本都会重新构建前端和相邻工作树中的 Mote，也可用 `MOTE_BIN` 指定目标平台的内核。安装包和 DMG 的版本号始终取自内置 Mote 内核的 `VERSION`（构建时通过 `mygo build -version` 传入），会随内核版本变化；`mygo.json` 的 `version` 只在绕过脚本直接运行 `go tool mygo build` 时作为后备。跨平台构建 Windows 安装包需要 `makensis`。缺少该工具或设置 `MOTE_SKIP_INSTALLER=1` 时只生成便携目录。
 
 构建完成后，从仓库根目录运行 `shasum -a 256 -c dist/SHA256SUMS` 校验安装包。

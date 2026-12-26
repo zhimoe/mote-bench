@@ -36,6 +36,10 @@ func (d *Desktop) installTray(win *mygo.Window, frontend fs.FS) {
 	if err != nil {
 		log.Print(err)
 	} else {
+		// On Windows (and Linux panels that support activation), left-clicking
+		// or double-clicking the tray icon fires OnClick while right-clicking
+		// opens the context menu; macOS opens Menu directly on click.
+		tray.OnClick(show)
 		mygo.App.OnQuit(tray.Destroy)
 	}
 	if err := mygo.GlobalShortcut.Register("CmdOrCtrl+Alt+Shift+B", show); err != nil {

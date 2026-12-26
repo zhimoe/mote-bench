@@ -26,6 +26,13 @@ import {
   runtimeFromSnapshot,
   type RuntimeState,
 } from "./lib/runtime";
+import {
+  MAX_OPEN_TABS,
+  getOtherTabKeys,
+  pickMostRecentTab,
+  pruneTabsByRecency,
+  touchTab,
+} from "./lib/tabs";
 import type {
   AttachmentMeta,
   CustomCommandView,
@@ -195,6 +202,13 @@ export default function App() {
   const [tabs, setTabs, tabsRef] = usePersisted<OpenTab[]>("mote.tabs", []);
   const [activeKey, setActiveKey, activeKeyRef] = usePersisted<string>("mote.activeKey", "");
   const [, setClosedTabs, closedTabsRef] = usePersisted<OpenTab[]>("mote.closedTabs", []);
+  const tabClockRef = useRef<number>(0);
+  const nextTabTime = useCallback(() => {
+    const maxExisting = tabsRef.current.reduce((acc, t) => Math.max(acc, t.lastActivatedAt || 0), 0);
+    const next = Math.max(Date.now(), tabClockRef.current + 1, maxExisting + 1);
+    tabClockRef.current = next;
+    return next;
+  }, [tabsRef]);
   const [pinnedKeys, setPinnedKeys] = usePersisted<string[]>("mote.pinnedSessions", []);
   const [archivedKeys, setArchivedKeys] = usePersisted<string[]>("mote.archivedSessions", []);
 
@@ -376,10 +390,16 @@ export default function App() {
   const selectWorkspace = useCallback(
     (dir: string) => {
       setActiveDir(dir);
-      const tabInDir = tabsRef.current.find((t) => sameDir(t.directory, dir));
-      setActiveKey(tabInDir ? tabInDir.key : "");
+      const tabInDir = pickMostRecentTab(tabsRef.current.filter((t) => sameDir(t.directory, dir)));
+      if (tabInDir) {
+        const ts = nextTabTime();
+        setTabs((prev) => touchTab(prev, tabInDir.key, ts));
+        setActiveKey(tabInDir.key);
+      } else {
+        setActiveKey("");
+      }
     },
-    [setActiveDir, setActiveKey],
+    [nextTabTime, setActiveDir, setActiveKey, setTabs],
   );
 
   const addWorkspace = useCallback(async () => {
@@ -428,12 +448,16 @@ export default function App() {
       });
       const infos = await fetchWorkspaces();
       const nextDir = infos[0]?.directory || "";
-      const nextTab = remainingTabs.find((t) => sameDir(t.directory, nextDir)) || remainingTabs[0] || null;
+      const nextTab = pickMostRecentTab(remainingTabs.filter((t) => sameDir(t.directory, nextDir))) || pickMostRecentTab(remainingTabs);
+      if (nextTab) {
+        const ts = nextTabTime();
+        setTabs(touchTab(remainingTabs, nextTab.key, ts));
+      }
       setActiveDir(nextTab ? nextTab.directory : nextDir);
       setActiveKey(nextTab ? nextTab.key : "");
       toast("工作区已移除", "success");
     },
-    [fetchWorkspaces, setActiveDir, setActiveKey, setTabs, updateRuntimes],
+    [fetchWorkspaces, nextTabTime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
   );
 
   const setWorkspaceTrust = useCallback(
@@ -498,6 +522,51 @@ export default function App() {
 
   /* --------------------------------- tabs ---------------------------------- */
 
+  const cleanupRemovedTabs = useCallback(
+    (removed: OpenTab[], opts?: { recordClosed?: boolean }) => {
+      if (removed.length === 0) return;
+      const removedKeys = new Set(removed.map((t) => t.key));
+      for (const tab of removed) {
+        if (tab.sessionId) void call("UnwatchSession", tab.directory, tab.sessionId).catch(() => {});
+      }
+      if (opts?.recordClosed !== false) {
+        setClosedTabs((prev) => [...prev.filter((t) => !removedKeys.has(t.key)), ...removed.map((t) => ({ ...t }))].slice(-20));
+      }
+      updateRuntimes((p) => {
+        let changed = false;
+        const n = { ...p };
+        for (const k of removedKeys) {
+          if (k in n) {
+            delete n[k];
+            changed = true;
+          }
+        }
+        return changed ? n : p;
+      });
+      setDraftConfigs((p) => {
+        let changed = false;
+        const n = { ...p };
+        for (const k of removedKeys) {
+          if (k in n) {
+            delete n[k];
+            changed = true;
+          }
+        }
+        return changed ? n : p;
+      });
+    },
+    [setClosedTabs, setDraftConfigs, updateRuntimes],
+  );
+
+  const commitTabsWithLimit = useCallback(
+    (nextTabs: OpenTab[], keepKey?: string) => {
+      const { kept, evicted } = pruneTabsByRecency(nextTabs, MAX_OPEN_TABS, keepKey);
+      setTabs(kept);
+      if (evicted.length > 0) cleanupRemovedTabs(evicted, { recordClosed: true });
+    },
+    [cleanupRemovedTabs, setTabs],
+  );
+
   const newTask = useCallback(() => {
     const dir = activeDirRef.current || workspacesRef.current[0]?.directory || "";
     if (!dir) {
@@ -505,69 +574,92 @@ export default function App() {
       return;
     }
     const key = `draft:${Math.random().toString(36).slice(2, 10)}`;
-    const tab: OpenTab = { key, directory: dir, sessionId: "", draft: true, title: "新建任务" };
-    setTabs((prev) => [...prev, tab]);
+    const tab: OpenTab = { key, directory: dir, sessionId: "", draft: true, title: "新建任务", lastActivatedAt: nextTabTime() };
+    commitTabsWithLimit([...tabsRef.current, tab], key);
     setActiveKey(key);
     if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
-  }, [addWorkspace, setActiveDir, setActiveKey, setTabs]);
+  }, [addWorkspace, commitTabsWithLimit, nextTabTime, setActiveDir, setActiveKey]);
 
   const activateTab = useCallback(
     (key: string) => {
       const tab = tabsRef.current.find((t) => t.key === key);
       if (!tab) return;
+      const ts = nextTabTime();
+      setTabs((prev) => touchTab(prev, key, ts));
       setActiveKey(key);
       if (!sameDir(tab.directory, activeDirRef.current)) setActiveDir(tab.directory);
     },
-    [setActiveDir, setActiveKey],
+    [nextTabTime, setActiveDir, setActiveKey, setTabs],
+  );
+
+  const closeTabs = useCallback(
+    (keys: string[], opts?: { preferredActiveKey?: string }) => {
+      if (keys.length === 0) return;
+      const keySet = new Set(keys);
+      const list = tabsRef.current;
+      const doomed = list.filter((t) => keySet.has(t.key));
+      if (doomed.length === 0) return;
+      const remaining = list.filter((t) => !keySet.has(t.key));
+      const activeWasClosed = Boolean(activeKeyRef.current && keySet.has(activeKeyRef.current));
+      let next: OpenTab | null = null;
+      if (activeWasClosed) {
+        if (opts?.preferredActiveKey) {
+          next = remaining.find((t) => t.key === opts.preferredActiveKey) || null;
+        }
+        if (!next) {
+          const oldIdx = list.findIndex((t) => t.key === activeKeyRef.current);
+          next = remaining[oldIdx] || remaining[oldIdx - 1] || remaining[remaining.length - 1] || null;
+        }
+      }
+      if (activeWasClosed && next) {
+        const ts = nextTabTime();
+        setTabs(touchTab(remaining, next.key, ts));
+        setActiveKey(next.key);
+        if (!sameDir(next.directory, activeDirRef.current)) setActiveDir(next.directory);
+      } else if (activeWasClosed) {
+        setTabs(remaining);
+        setActiveKey("");
+      } else {
+        setTabs(remaining);
+      }
+      cleanupRemovedTabs(doomed, { recordClosed: true });
+    },
+    [cleanupRemovedTabs, nextTabTime, setActiveDir, setActiveKey, setTabs],
   );
 
   const closeTab = useCallback(
     (key: string) => {
-      const list = tabsRef.current;
-      const idx = list.findIndex((t) => t.key === key);
-      if (idx < 0) return;
-      const tab = list[idx];
-      if (tab.sessionId) void call("UnwatchSession", tab.directory, tab.sessionId).catch(() => {});
-      setClosedTabs((prev) => [...prev.filter((t) => t.key !== tab.key), { ...tab }].slice(-20));
-      const remaining = list.filter((t) => t.key !== key);
-      setTabs(remaining);
-      updateRuntimes((p) => {
-        const n = { ...p };
-        delete n[key];
-        return n;
-      });
-      setDraftConfigs((p) => {
-        if (!(key in p)) return p;
-        const n = { ...p };
-        delete n[key];
-        return n;
-      });
-      if (activeKeyRef.current === key) {
-        const next = remaining[idx] || remaining[idx - 1] || null;
-        setActiveKey(next ? next.key : "");
-        if (next && !sameDir(next.directory, activeDirRef.current)) setActiveDir(next.directory);
-      }
+      closeTabs([key]);
     },
-    [setActiveDir, setActiveKey, setClosedTabs, setTabs, updateRuntimes],
+    [closeTabs],
+  );
+
+  const closeOtherTabs = useCallback(
+    (key: string) => {
+      closeTabs(getOtherTabKeys(tabsRef.current, key), { preferredActiveKey: key });
+    },
+    [closeTabs],
   );
 
   const openSession = useCallback(
     (dir: string, id: string, meta?: Session) => {
       const existing = tabsRef.current.find((t) => t.sessionId === id && sameDir(t.directory, dir));
       if (existing) {
+        const ts = nextTabTime();
+        setTabs((prev) => touchTab(prev, existing.key, ts));
         setActiveKey(existing.key);
         if (!sameDir(existing.directory, activeDirRef.current)) setActiveDir(existing.directory);
         const existingRt = runtimesRef.current[existing.key];
         if (!existingRt?.loaded && !existingRt?.loading) void loadRuntime(existing.directory, id, existing.key);
         return;
       }
-      const tab: OpenTab = { key: id, directory: dir, sessionId: id, draft: false, meta, title: meta?.title };
-      setTabs((prev) => [...prev.filter((t) => t.key !== id), tab]);
+      const tab: OpenTab = { key: id, directory: dir, sessionId: id, draft: false, meta, title: meta?.title, lastActivatedAt: nextTabTime() };
+      commitTabsWithLimit([...tabsRef.current.filter((t) => t.key !== id), tab], id);
       setActiveKey(id);
       if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
       void loadRuntime(dir, id, id);
     },
-    [loadRuntime, setActiveDir, setActiveKey, setTabs],
+    [commitTabsWithLimit, loadRuntime, nextTabTime, setActiveDir, setActiveKey, setTabs],
   );
 
   const reopenClosedTab = useCallback(() => {
@@ -583,13 +675,14 @@ export default function App() {
       return;
     }
     if (tab.draft || !tab.sessionId) {
-      setTabs((prev) => [...prev.filter((t) => t.key !== tab.key), { ...tab, draft: true }]);
+      const restored: OpenTab = { ...tab, draft: true, lastActivatedAt: nextTabTime() };
+      commitTabsWithLimit([...tabsRef.current.filter((t) => t.key !== tab.key), restored], tab.key);
       setActiveKey(tab.key);
       if (!sameDir(tab.directory, activeDirRef.current)) setActiveDir(tab.directory);
       return;
     }
     openSession(tab.directory, tab.sessionId, tab.meta);
-  }, [openSession, setActiveDir, setActiveKey, setClosedTabs, setTabs]);
+  }, [commitTabsWithLimit, nextTabTime, openSession, setActiveDir, setActiveKey, setClosedTabs]);
 
   /* ------------------------------ session ops ------------------------------- */
 
@@ -775,11 +868,22 @@ export default function App() {
       }
       const optimistic = messageFromPrompt(session.id, payloadText, req.images);
       const oldKey = draftTab?.key || "";
-      const newTab: OpenTab = { key: session.id, directory: dir, sessionId: session.id, draft: false, meta: session, title: session.title };
+      const newTab: OpenTab = {
+        key: session.id,
+        directory: dir,
+        sessionId: session.id,
+        draft: false,
+        meta: session,
+        title: session.title,
+        lastActivatedAt: nextTabTime(),
+      };
       if (draftTab) {
-        setTabs((prev) => prev.map((t) => (t.key === draftTab.key ? newTab : t)));
+        commitTabsWithLimit(
+          tabsRef.current.map((t) => (t.key === draftTab.key ? newTab : t)),
+          newTab.key,
+        );
       } else {
-        setTabs((prev) => [...prev.filter((t) => t.key !== newTab.key), newTab]);
+        commitTabsWithLimit([...tabsRef.current.filter((t) => t.key !== newTab.key), newTab], newTab.key);
       }
       if (oldKey) {
         setDraftConfigs((prev) => {
@@ -815,7 +919,7 @@ export default function App() {
       await loadRuntime(dir, session.id, session.id, { optimistic, keepExisting: true });
       return true;
     },
-    [fetchSessions, fetchWorkspaces, loadRuntime, setActiveDir, setActiveKey, setTabs, updateRuntimes],
+    [commitTabsWithLimit, fetchSessions, fetchWorkspaces, loadRuntime, nextTabTime, setActiveDir, setActiveKey, updateRuntimes],
   );
 
   const handleSend = useCallback(
@@ -1339,10 +1443,12 @@ export default function App() {
       }
       const validTabs = savedTabs
         .filter((t) => t.draft || (restoredSessions[t.directory] || []).some((s) => s.id === t.sessionId))
-        .map((t) => t.draft ? t : { ...t, key: t.sessionId, draft: false });
-      setTabs(validTabs);
+        .map((t) => (t.draft ? t : { ...t, key: t.sessionId, draft: false }));
       const savedActive = activeKeyRef.current;
       const activeTab = validTabs.find((t) => t.key === savedActive) || null;
+      const { kept: prunedTabs } = pruneTabsByRecency(validTabs, MAX_OPEN_TABS, activeTab?.key);
+      const restoredTabs = activeTab ? touchTab(prunedTabs, activeTab.key, nextTabTime()) : prunedTabs;
+      setTabs(restoredTabs);
       let chosenDir = "";
       if (activeTab) chosenDir = activeTab.directory;
       else if (activeDirRef.current && dirSet.has(activeDirRef.current)) chosenDir = activeDirRef.current;
@@ -1355,7 +1461,7 @@ export default function App() {
         void fetchMoteState(chosenDir);
         void fetchCommands(chosenDir);
       }
-      for (const tab of validTabs) {
+      for (const tab of restoredTabs) {
         if (tab.draft) continue;
         void loadRuntime(tab.directory, tab.sessionId, tab.key);
       }
@@ -1745,6 +1851,7 @@ export default function App() {
           activeKey={activeKey}
           onActivate={activateTab}
           onClose={closeTab}
+          onCloseOthers={closeOtherTabs}
           onNewTask={newTask}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}

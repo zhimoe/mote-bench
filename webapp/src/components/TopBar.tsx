@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Command,
   GitFork,
@@ -7,6 +8,7 @@ import {
   Plus,
   SquareTerminal,
   X,
+  XCircle,
 } from "lucide-react";
 import { cx } from "../lib/format";
 import type { OpenTab } from "../types";
@@ -16,6 +18,7 @@ export interface TopBarProps {
   activeKey: string;
   onActivate: (key: string) => void;
   onClose: (key: string) => void;
+  onCloseOthers: (key: string) => void;
   onNewTask: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -33,6 +36,7 @@ export function TopBar(props: TopBarProps) {
     activeKey,
     onActivate,
     onClose,
+    onCloseOthers,
     onNewTask,
     sidebarOpen,
     onToggleSidebar,
@@ -45,10 +49,40 @@ export function TopBar(props: TopBarProps) {
   } = props;
   const stripRef = useRef<HTMLDivElement>(null);
   const activeTabRef = useRef<HTMLButtonElement>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ key: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }, [activeKey, tabs.length]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    if (!tabs.some((t) => t.key === ctxMenu.key)) {
+      setCtxMenu(null);
+      return;
+    }
+    const close = () => setCtxMenu(null);
+    const onDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".tab-context-menu")) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    const stripEl = stripRef.current;
+    document.addEventListener("mousedown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
+    stripEl?.addEventListener("scroll", close);
+    return () => {
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("blur", close);
+      stripEl?.removeEventListener("scroll", close);
+    };
+  }, [ctxMenu, tabs]);
 
   // Vertical wheel scrolls the tab strip horizontally.
   useEffect(() => {
@@ -65,6 +99,7 @@ export function TopBar(props: TopBarProps) {
   }, []);
 
   const mod = isMac ? "⌘" : "Ctrl";
+  const hasCtxTab = Boolean(ctxMenu && tabs.some((t) => t.key === ctxMenu.key));
 
   return (
     <header className="topbar drag-region">
@@ -83,6 +118,7 @@ export function TopBar(props: TopBarProps) {
       <div className="topbar-tabs no-drag" ref={stripRef} role="tablist">
         {tabs.map((tab) => {
           const active = tab.key === activeKey;
+          const menuOpen = ctxMenu?.key === tab.key;
           return (
             <button
               key={tab.key}
@@ -90,9 +126,18 @@ export function TopBar(props: TopBarProps) {
               type="button"
               role="tab"
               aria-selected={active}
-              className={cx("tab", active && "active", tab.draft && "draft")}
+              className={cx("tab", active && "active", tab.draft && "draft", menuOpen && "menu-open")}
               title={tab.resolvedTitle}
               onClick={() => onActivate(tab.key)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const menuWidth = 184;
+                const menuHeight = 84;
+                const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
+                setCtxMenu({ key: tab.key, x, y });
+              }}
               onAuxClick={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
@@ -154,6 +199,47 @@ export function TopBar(props: TopBarProps) {
           <span className="topbar-palette-key">{mod}K</span>
         </button>
       </div>
+
+      {ctxMenu &&
+        hasCtxTab &&
+        createPortal(
+          <div
+            className="menu ctx-float-menu tab-context-menu"
+            role="menu"
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                const key = ctxMenu.key;
+                setCtxMenu(null);
+                onClose(key);
+              }}
+            >
+              <X size={14} />
+              <span>关闭标签页</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              disabled={tabs.length <= 1}
+              onClick={() => {
+                const key = ctxMenu.key;
+                setCtxMenu(null);
+                onCloseOthers(key);
+              }}
+            >
+              <XCircle size={14} />
+              <span>关闭其他标签页</span>
+            </button>
+          </div>,
+          document.body,
+        )}
     </header>
   );
 }

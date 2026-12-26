@@ -960,9 +960,14 @@
   transition: background var(--speed) var(--ease), color var(--speed) var(--ease), border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
 }
 
-.tab:hover {
+.tab:hover,
+.tab.menu-open {
   background: var(--surface-hover);
   color: var(--text);
+}
+
+.tab-context-menu {
+  min-width: 176px;
 }
 
 .tab.active {

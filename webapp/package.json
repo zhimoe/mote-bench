@@ -1,12 +1,12 @@
 {
   "name": "mote-bench-web",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.4.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/promotion.mjs",
+    "test": "node tests/promotion.mjs && node tests/tabs.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

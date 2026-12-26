@@ -889,6 +889,7 @@ export interface OpenTab {
   draft: boolean;
   title?: string;
   meta?: Session;
+  lastActivatedAt?: number;
 }
 
 export interface AskOption {
