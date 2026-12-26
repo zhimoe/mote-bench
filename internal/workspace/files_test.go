@@ -257,6 +257,10 @@ func TestSaveFileRevisionAndModes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("first"), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	preview, err := store.Preview(dir, "note.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -282,8 +286,8 @@ func TestSaveFileRevisionAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o640 {
-		t.Fatalf("mode after save = %o, want 640", info.Mode().Perm())
+	if info.Mode().Perm() != original.Mode().Perm() {
+		t.Fatalf("mode after save = %o, want %o", info.Mode().Perm(), original.Mode().Perm())
 	}
 	// No temporary files left behind.
 	entries, err := os.ReadDir(dir)

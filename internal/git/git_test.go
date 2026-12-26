@@ -38,6 +38,7 @@ func initRepository(t *testing.T) string {
 	}
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "core.autocrlf", "false")
 	runGit(t, dir, "config", "user.email", "test@example.com")
 	runGit(t, dir, "config", "user.name", "Test")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0600); err != nil {

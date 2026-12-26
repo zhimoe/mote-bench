@@ -30,6 +30,7 @@ func gitRepository(t *testing.T) string {
 		}
 	}
 	run("init", "-q")
+	run("config", "core.autocrlf", "false")
 	run("config", "user.email", "test@example.com")
 	run("config", "user.name", "Test")
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello\n"), 0600); err != nil {

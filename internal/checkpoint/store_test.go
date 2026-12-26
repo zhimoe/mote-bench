@@ -14,6 +14,7 @@ func TestStoreRetentionAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	var pruned []Checkpoint
 	for i := 0; i < 25; i++ {
 		items, err := store.Add("/repo", "session", Checkpoint{ID: strconv.Itoa(i), SHA: "sha" + strconv.Itoa(i)})
@@ -42,6 +43,7 @@ func TestStoreRetentionAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if items := reopened.List("/repo", "session"); len(items) != limit || items[0].ID != "24" {
 		t.Fatalf("List() after reopen = %+v", items)
 	}
@@ -53,6 +55,7 @@ func TestDeleteSessionCheckpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	if _, err := store.Add("/repo", "a", Checkpoint{ID: "1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +76,7 @@ func TestDeleteSessionCheckpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if items := reopened.List("/repo", "a"); len(items) != 0 {
 		t.Fatalf("deleted checkpoints came back after reopen: %+v", items)
 	}
