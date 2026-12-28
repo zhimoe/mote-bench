@@ -396,6 +396,157 @@ func TestApprovalFlow(t *testing.T) {
 	}
 }
 
+// TestGoalLifecycle starts a real `mote serve` process, runs a multi-cycle Goal
+// whose verification command fails on cycle 1 and passes after a workspace edit
+// on cycle 2, and verifies goal persistence and cancellation.
+func TestGoalLifecycle(t *testing.T) {
+	bin := testMoteBinary(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	var requests atomic.Int32
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		reqNum := requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		write := func(v any) {
+			b, _ := json.Marshal(v)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		switch reqNum {
+		case 1:
+			// Cycle 1: claim done without fixing the check so verify fails.
+			write(map[string]any{"id": "g1", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "Checking first."}}}})
+			write(map[string]any{"id": "g1", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+		case 2:
+			// Cycle 2 step 1: create the expected marker file so verification passes.
+			write(map[string]any{"id": "g2", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_fix", "type": "function", "function": map[string]any{"name": "write_file", "arguments": `{"path":"fixed.txt","content":"OK\n"}`}}}}}}})
+			write(map[string]any{"id": "g2", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+		default:
+			write(map[string]any{"id": "g3", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "Created fixed.txt."}}}})
+			write(map[string]any{"id": "g3", "object": "chat.completion.chunk", "model": "mock-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer llm.Close()
+
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "config")
+	dataDir := filepath.Join(tmp, "data")
+	ws := filepath.Join(tmp, "workspace")
+	for _, d := range []string{cfgDir, ws} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("# goal test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{
+		"default_provider": "mock",
+		"profiles": map[string]any{"mock": map[string]any{
+			"provider": "openai", "base_url": llm.URL + "/v1", "model": "mock-model",
+			"api_key_env": "MOCK_MODEL_KEY", "max_tokens": 1024, "context_window": 128000,
+		}},
+		"permissions": map[string]any{"mode": "auto", "allow": []string{}, "ask": []string{}, "deny": []string{}, "protected_paths": []string{}},
+		"sandbox":     map[string]any{"mode": "workspace-write", "require": true},
+		"plugins":     map[string]any{"enabled": false},
+	}
+	raw, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MOTE_CONFIG_DIR", cfgDir)
+	t.Setenv("MOTE_DATA_DIR", dataDir)
+	t.Setenv("MOCK_MODEL_KEY", "test-key")
+	t.Setenv("MOTE_BENCH_MOTE", bin)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	manager := NewManager(tmp, filepath.Join(tmp, "no-resources"))
+	manager.SetBinary(bin)
+	defer manager.CloseAll()
+	srv, err := manager.Server(ctx, ws, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := srv.Client()
+	sess, err := client.CreateSession(ctx, "Goal lifecycle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before starting any goal, GoalStatus returns nil without error.
+	if initial, err := client.GoalStatus(ctx, sess.ID); err != nil || initial != nil {
+		t.Fatalf("initial GoalStatus = %+v, %v; want nil, nil", initial, err)
+	}
+	history, err := client.Messages(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := client.StartGoal(ctx, sess.ID, GoalRequest{
+		Goal:       "Create fixed.txt containing OK",
+		Verify:     "grep -qx OK fixed.txt",
+		MaxCycles:  4,
+		MaxCostUSD: 2.0,
+	})
+	if err != nil {
+		t.Fatalf("StartGoal: %v", err)
+	}
+	if started.GoalID == "" || started.RunID == "" {
+		t.Fatalf("StartGoal result = %+v", started)
+	}
+
+	eventCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	sawGoalNotice := false
+	sawFinished := false
+	streamErr := client.StreamEvents(eventCtx, sess.ID, history.LastSeq, func(ev Event) {
+		if ev.Type != "notice" {
+			return
+		}
+		kind, _ := ev.Payload["kind"].(string)
+		if kind == "goal" {
+			sawGoalNotice = true
+		}
+		if kind == "goal_finished" {
+			sawFinished = true
+			stop()
+		}
+	}, func() {})
+	if streamErr != nil && eventCtx.Err() == nil {
+		t.Fatalf("StreamEvents: %v", streamErr)
+	}
+	if !sawGoalNotice || !sawFinished {
+		t.Fatalf("sawGoalNotice=%v sawFinished=%v", sawGoalNotice, sawFinished)
+	}
+
+	// Query status after completion (as on session switch / reload).
+	st, err := client.GoalStatus(ctx, sess.ID)
+	if err != nil || st == nil {
+		t.Fatalf("GoalStatus after completion = %+v, %v", st, err)
+	}
+	if st.Status != "completed" || st.Cycle != 2 || !st.LastVerifyOK {
+		t.Fatalf("unexpected GoalState = %+v", st)
+	}
+	if len(st.DeadEnds) == 0 || len(st.Milestones) == 0 {
+		t.Fatalf("expected cycle 1 verify failure dead end and cycle 2 milestone, got %+v", st)
+	}
+	// Stopping an already-finished goal returns stopped=false cleanly.
+	if stopped, err := client.StopGoal(ctx, sess.ID); err != nil || stopped {
+		t.Fatalf("StopGoal after completion = %v, %v", stopped, err)
+	}
+	if err := client.DeleteSession(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestBundledRuntimeExtraction verifies the app extracts and locates a bundled
 // runtime archive in both the dev (platform folder) and packaged (flattened) layouts.
 func TestBundledRuntimeExtraction(t *testing.T) {

@@ -107,6 +107,11 @@ export interface DesktopApi {
   WatchSession(dir: string, id: string, lastSeq: number): Promise<void>;
   UnwatchSession(dir: string, id: string): Promise<void>;
   Prompt(dir: string, id: string, req: T.PromptRequest): Promise<T.PromptResult>;
+  StartGoal(dir: string, id: string, req: T.GoalRequest): Promise<T.GoalStartResult>;
+  GoalStatus(dir: string, id: string): Promise<T.GoalState | null>;
+  GoalRecovery(dir: string, id: string): Promise<T.GoalRecoveryReport | null>;
+  StopGoal(dir: string, id: string): Promise<boolean>;
+  PendingInteractions(): Promise<T.PendingInteraction[]>;
   Steer(dir: string, id: string, text: string): Promise<void>;
   FollowUp(dir: string, id: string, text: string): Promise<void>;
   Cancel(dir: string, id: string): Promise<void>;
@@ -130,6 +135,7 @@ export interface DesktopApi {
   RuntimeAudit(dir: string, id: string, limit: number): Promise<T.AuditEvent[]>;
   Agents(dir: string, id: string): Promise<T.Session[]>;
   AgentReport(dir: string, id: string, agentId: string): Promise<T.AgentReport>;
+  AgentPatch(dir: string, id: string, agentId: string): Promise<T.AgentWorktreeInfo | null>;
   SteerAgent(dir: string, id: string, agentId: string, text: string): Promise<void>;
   StopAgent(dir: string, id: string, agentId: string): Promise<boolean>;
 

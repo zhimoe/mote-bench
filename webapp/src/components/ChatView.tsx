@@ -39,6 +39,7 @@ import { useNow } from "../lib/hooks";
 import { toolActivitySummary, toolArgSummary, toolDisplayName, toolFocusPhrase } from "../lib/toolMeta";
 import type {
   CustomCommandView,
+  GoalRequest,
   SkillRecord,
   ModelsReport,
   PlanItem,
@@ -50,6 +51,7 @@ import type {
 } from "../types";
 import { Composer } from "./Composer";
 import { DraftHero, MoteOrb } from "./DraftHero";
+import { GoalCard } from "./GoalCard";
 import { MessageAttachments } from "./AttachmentCards";
 import { splitAttachments } from "../lib/attachments";
 import { AskCard, ApprovalCard } from "./InteractionCards";
@@ -74,8 +76,11 @@ export interface ChatViewProps {
   workspaceStatus: WorkspaceStatus | null;
   runtimeAvailable: boolean | null;
   runtimeError?: string;
+  goalSupported?: boolean;
   onSend: (req: PromptRequest) => Promise<boolean>;
+  onStartGoal?: (req: GoalRequest) => Promise<boolean>;
   onStop: () => void;
+  onStopGoal?: () => void;
   onSelectModel: (provider: string, model: string) => void;
   onSelectEffort: (level: string) => void;
   onSelectMode: (mode: string) => void;
@@ -618,9 +623,12 @@ export function ChatView(props: ChatViewProps) {
     workspaceStatus,
     runtimeAvailable,
     runtimeError,
+    goalSupported,
     tabKey,
     onSend,
+    onStartGoal,
     onStop,
+    onStopGoal,
     onSelectModel,
     onSelectEffort,
     onSelectMode,
@@ -654,7 +662,7 @@ export function ChatView(props: ChatViewProps) {
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const prevSessionKey = useRef<string>("");
 
-  const busy = Boolean(rt?.busy);
+  const busy = Boolean(rt?.busy || rt?.goal?.status === "running");
   const elapsed = useElapsed(rt?.startedAt, busy);
 
   const timeline = useMemo(() => buildTimeline(rt?.messages || []), [rt?.messages]);
@@ -809,12 +817,21 @@ export function ChatView(props: ChatViewProps) {
       injectNonce={injectNonce}
       draftEnv={draftEnv}
       draftBaseBranch={draftBaseBranch}
+      goalSupported={goalSupported}
       onSelectDraftEnv={onSelectDraftEnv}
       onSelectDraftBaseBranch={onSelectDraftBaseBranch}
       onSend={async (req) => {
         forceScroll.current = true;
         return onSend(req);
       }}
+      onStartGoal={
+        onStartGoal
+          ? async (req) => {
+              forceScroll.current = true;
+              return onStartGoal(req);
+            }
+          : undefined
+      }
       onStop={onStop}
       onSelectModel={onSelectModel}
       onSelectEffort={onSelectEffort}
@@ -902,6 +919,20 @@ export function ChatView(props: ChatViewProps) {
 
   return (
     <div className="chat">
+      {rt.goal && (
+        <div className="chat-goal-dock">
+          <GoalCard
+            dir={dir}
+            sessionId={sessionId}
+            goal={rt.goal}
+            variant="banner"
+            stopping={rt.stopping}
+            onStop={onStopGoal || onStop}
+            onOpenChanges={() => onOpenPanel("changes")}
+            onResumeGoal={onStartGoal ? (req) => void onStartGoal(req) : undefined}
+          />
+        </div>
+      )}
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="chat-inner">
           {runtimeAvailable === false && (

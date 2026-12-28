@@ -3,6 +3,7 @@ import type * as T from "./types";
 
 type Handler = (...args: any[]) => any;
 const listeners = new Map<string, Array<(p: any) => void>>();
+const mockGoals: Record<string, T.GoalState> = {};
 const now = Date.now();
 const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
 
@@ -645,6 +646,78 @@ const handlers: Record<string, Handler> = {
   },
   UnwatchSession: () => {},
   Prompt: (_dir: string, _id: string) => ({ sessionId: _id }),
+  StartGoal: (dir: string, id: string, req: T.GoalRequest) => {
+    const goalId = "goal-" + Math.random().toString(36).slice(2, 8);
+    const runId = "run-" + Math.random().toString(36).slice(2, 8);
+    const nowIso = iso(0);
+    mockGoals[id] = {
+      id: goalId,
+      session_id: id,
+      goal: req.goal,
+      verify_command: req.verify || "",
+      status: "running",
+      cycle: 1,
+      max_cycles: req.max_cycles || 8,
+      total_steps: 0,
+      total_tool_calls: 0,
+      total_cost_usd: 0,
+      last_verify_ok: false,
+      started_at: nowIso,
+      updated_at: nowIso,
+    };
+    setTimeout(() => {
+      const g = mockGoals[id];
+      if (!g || g.status !== "running") return;
+      g.status = "completed";
+      g.total_steps = 3;
+      g.total_tool_calls = 2;
+      g.total_cost_usd = 0.0124;
+      g.last_verify_ok = Boolean(g.verify_command);
+      g.last_verify_summary = g.verify_command ? "ok (all tests passed)" : "";
+      g.milestones = ["cycle 1: edited workspace (2 tools)", ...(g.verify_command ? ["cycle 1: verification passed"] : [])];
+      g.updated_at = iso(0);
+      g.finished_at = iso(0);
+      emit("sessionEvent", {
+        directory: dir,
+        sessionId: id,
+        kind: "event",
+        event: {
+          seq: 200,
+          session_id: id,
+          turn_id: runId,
+          timestamp: iso(0),
+          type: "notice",
+          payload: { kind: "goal_finished", status: "completed", success: true },
+        },
+      });
+    }, 1500);
+    return { run_id: runId, goal_id: goalId, session_id: id };
+  },
+  GoalStatus: (_dir: string, id: string) => mockGoals[id] || null,
+  GoalRecovery: (_dir: string, id: string) => {
+    const g = mockGoals[id];
+    if (!g) return null;
+    return {
+      goal: g,
+      current_head: "c1f2e3d4a5b6",
+      head_changed: false,
+      dirty_files: [],
+      remaining_cycles: Math.max(0, (g.max_cycles || 8) - (g.cycle || 0)),
+      remaining_cost_usd: g.max_cost_usd ? Math.max(0, g.max_cost_usd - (g.total_cost_usd || 0)) : 0,
+      can_resume: g.status !== "running" && g.status !== "completed",
+      warnings: g.status === "interrupted" ? ["上次进程中断，目标未自动重放；请核对工作区改动后再继续。"] : [],
+    };
+  },
+  PendingInteractions: () => [],
+  AgentPatch: () => null,
+  StopGoal: (_dir: string, id: string) => {
+    const g = mockGoals[id];
+    if (!g || g.status !== "running") return false;
+    g.status = "cancelled";
+    g.finished_at = iso(0);
+    g.updated_at = iso(0);
+    return true;
+  },
   Steer: () => {},
   FollowUp: () => {},
   Cancel: () => {},

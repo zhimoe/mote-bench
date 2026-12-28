@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -234,6 +235,118 @@ func (c *Client) Cancel(ctx context.Context, sid string) error {
 	return c.do(ctx, http.MethodPost, sidPath(sid, "/cancel"), map[string]any{}, nil)
 }
 
+type goalBody struct {
+	Goal       string  `json:"goal"`
+	Verify     string  `json:"verify,omitempty"`
+	MaxCycles  int     `json:"max_cycles,omitzero"`
+	MaxCostUSD float64 `json:"max_cost_usd,omitzero"`
+}
+
+func (c *Client) StartGoal(ctx context.Context, sid string, req GoalRequest) (GoalStartResult, error) {
+	goalText := strings.TrimSpace(req.Goal)
+	if goalText == "" {
+		return GoalStartResult{}, errors.New("goal prompt must not be empty")
+	}
+	if req.MaxCycles < 0 {
+		return GoalStartResult{}, errors.New("max_cycles must not be negative")
+	}
+	if math.IsNaN(req.MaxCostUSD) || math.IsInf(req.MaxCostUSD, 0) || req.MaxCostUSD < 0 {
+		return GoalStartResult{}, errors.New("max_cost_usd must be a non-negative finite number")
+	}
+	body := goalBody{
+		Goal:       goalText,
+		Verify:     strings.TrimSpace(req.Verify),
+		MaxCycles:  req.MaxCycles,
+		MaxCostUSD: req.MaxCostUSD,
+	}
+	var out GoalStartResult
+	status, err := c.doStatus(ctx, http.MethodPost, sidPath(sid, "/goal"), body, &out)
+	if err != nil {
+		if status == http.StatusMethodNotAllowed {
+			return GoalStartResult{}, ErrGoalUnsupported
+		}
+		if status == http.StatusNotFound {
+			// Distinguish an older Mote kernel missing /goal from a nonexistent session.
+			if _, serr := c.State(ctx, sid); serr == nil {
+				return GoalStartResult{}, ErrGoalUnsupported
+			}
+		}
+		return GoalStartResult{}, err
+	}
+	if out.SessionID == "" {
+		out.SessionID = sid
+	}
+	return out, nil
+}
+
+// GoalStatus returns the active or most recent goal state for sid, or (nil, nil)
+// when no goal has been run in the session (or the kernel does not expose /goal).
+func (c *Client) GoalStatus(ctx context.Context, sid string) (*GoalState, error) {
+	var out GoalState
+	status, err := c.doStatus(ctx, http.MethodGet, sidPath(sid, "/goal"), nil, &out)
+	if err != nil {
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if out.ID == "" && out.Goal == "" && out.Status == "" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+func (c *Client) StopGoal(ctx context.Context, sid string) (bool, error) {
+	var out struct {
+		Stopped bool `json:"stopped"`
+	}
+	status, err := c.doStatus(ctx, http.MethodPost, sidPath(sid, "/goal/stop"), map[string]any{}, &out)
+	if err != nil {
+		if status == http.StatusMethodNotAllowed {
+			return false, ErrGoalUnsupported
+		}
+		if status == http.StatusNotFound {
+			if _, serr := c.State(ctx, sid); serr == nil {
+				return false, ErrGoalUnsupported
+			}
+		}
+		return false, err
+	}
+	return out.Stopped, nil
+}
+
+func (c *Client) GoalRecovery(ctx context.Context, sid string) (*GoalRecoveryReport, error) {
+	var out GoalRecoveryReport
+	status, err := c.doStatus(ctx, http.MethodGet, sidPath(sid, "/goal/recovery"), nil, &out)
+	if err != nil {
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if out.Goal.ID == "" && out.Goal.Goal == "" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+func (c *Client) PendingInteractions(ctx context.Context) ([]PendingInteraction, error) {
+	var out struct {
+		Items []PendingInteraction `json:"items"`
+	}
+	status, err := c.doStatus(ctx, http.MethodGet, "/api/v1/pending", nil, &out)
+	if err != nil {
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return []PendingInteraction{}, nil
+		}
+		return nil, err
+	}
+	if out.Items == nil {
+		return []PendingInteraction{}, nil
+	}
+	return out.Items, nil
+}
+
 func (c *Client) Compact(ctx context.Context, sid string) (CompactResult, error) {
 	var out CompactResult
 	err := c.do(ctx, http.MethodPost, sidPath(sid, "/compact"), map[string]any{}, &out)
@@ -415,6 +528,18 @@ func (c *Client) AgentReport(ctx context.Context, sid, agentID string) (AgentRep
 	var out AgentReport
 	err := c.do(ctx, http.MethodGet, sidPath(sid, "/agents/")+url.PathEscape(agentID), nil, &out)
 	return out, err
+}
+
+func (c *Client) AgentPatch(ctx context.Context, sid, agentID string) (*AgentWorktreeInfo, error) {
+	var out AgentWorktreeInfo
+	status, err := c.doStatus(ctx, http.MethodGet, sidPath(sid, "/agents/")+url.PathEscape(agentID)+"/patch", nil, &out)
+	if err != nil {
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *Client) SteerAgent(ctx context.Context, sid, agentID, text string) error {

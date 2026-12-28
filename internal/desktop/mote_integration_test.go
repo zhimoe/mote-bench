@@ -372,6 +372,39 @@ func TestDesktopMoteIntegration(t *testing.T) {
 		t.Fatalf("Diagnostics = %+v", diag)
 	}
 
+	// Goal IPC: start, poll until completion, and verify persisted status.
+	goalRes, err := d.StartGoal(ctx, folder.Directory, sess.ID, mote.GoalRequest{
+		Goal:      "Confirm workspace is nominal",
+		MaxCycles: 2,
+	})
+	if err != nil || goalRes.GoalID == "" || goalRes.RunID == "" {
+		t.Fatalf("StartGoal = %+v, %v", goalRes, err)
+	}
+	goalDeadline := time.Now().Add(20 * time.Second)
+	var goalState *mote.GoalState
+	for time.Now().Before(goalDeadline) {
+		goalState, err = d.GoalStatus(ctx, folder.Directory, sess.ID)
+		if err != nil {
+			t.Fatalf("GoalStatus: %v", err)
+		}
+		if goalState != nil && goalState.Status != "running" {
+			break
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	if goalState == nil || goalState.Status != "completed" {
+		t.Fatalf("final GoalStatus = %+v", goalState)
+	}
+	if rec, err := d.GoalRecovery(ctx, folder.Directory, sess.ID); err != nil || rec == nil || rec.CurrentHead == "" {
+		t.Fatalf("GoalRecovery = %+v, %v", rec, err)
+	}
+	if pending, err := d.PendingInteractions(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("PendingInteractions = %+v, %v", pending, err)
+	}
+	if stopped, err := d.StopGoal(ctx, folder.Directory, sess.ID); err != nil || stopped {
+		t.Fatalf("StopGoal after completed = %v, %v", stopped, err)
+	}
+
 	// Cleanup session via Desktop.
 	if err := d.Delete(ctx, folder.Directory, sess.ID); err != nil {
 		t.Fatalf("Delete: %v", err)

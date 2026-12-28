@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { Bot, FolderTree, GitCompare, Layers, Package, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { call } from "../bridge";
-import type { Message, PlanItem, Session, SessionState } from "../types";
+import type { GoalRequest, GoalState, Message, PlanItem, Session, SessionState } from "../types";
 import { IconButton } from "./ui";
 import { cx } from "../lib/format";
 import ContextPanel from "./panels/ContextPanel";
@@ -18,6 +18,8 @@ export interface RightPanelProps {
   dir: string;
   session: Session | null;
   sessionState: SessionState | null;
+  goal?: GoalState | null;
+  stopping?: boolean;
   messages: Message[];
   plan: PlanItem[];
   busy: boolean;
@@ -29,6 +31,8 @@ export interface RightPanelProps {
   onInjectText?: (text: string) => void;
   onPlanChange?: (plan: PlanItem[]) => void;
   onApprovePlan?: (plan: PlanItem[], note?: string) => void;
+  onStopGoal?: () => void;
+  onResumeGoal?: (req: GoalRequest) => void;
 }
 
 interface TabDef {
@@ -50,6 +54,8 @@ export function RightPanel({
   dir,
   session,
   sessionState,
+  goal,
+  stopping,
   messages,
   plan,
   busy,
@@ -61,6 +67,8 @@ export function RightPanel({
   onInjectText,
   onPlanChange,
   onApprovePlan,
+  onStopGoal,
+  onResumeGoal,
 }: RightPanelProps): JSX.Element {
   const sessionId = session?.id || "";
 
@@ -191,6 +199,8 @@ export function RightPanel({
                   dir={dir}
                   session={session}
                   sessionState={sessionState}
+                  goal={goal}
+                  stopping={stopping}
                   messages={messages}
                   plan={plan}
                   busy={busy}
@@ -198,6 +208,8 @@ export function RightPanel({
                   onOpenSession={onOpenSession}
                   onPlanChange={onPlanChange}
                   onApprovePlan={onApprovePlan}
+                  onStopGoal={onStopGoal}
+                  onResumeGoal={onResumeGoal}
                 />
               )}
               {t.id === "changes" && (

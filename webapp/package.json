@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/promotion.mjs && node tests/tabs.mjs",
+    "test": "node tests/promotion.mjs && node tests/tabs.mjs && node tests/goal.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

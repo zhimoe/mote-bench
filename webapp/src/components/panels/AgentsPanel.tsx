@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
-import { Bot, ChevronRight, RefreshCw, Send, Square, Wrench } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Copy, FileDown, GitFork, RefreshCw, Send, Square, Wrench } from "lucide-react";
 import { call } from "../../bridge";
 import type { AgentReport, Message, Session } from "../../types";
+import DiffView from "./DiffView";
 import {
   Button,
   EmptyState,
@@ -123,6 +124,8 @@ export function AgentsPanel({ dir, session, busy, onChanged }: AgentsPanelProps)
   const [steering, setSteering] = useState(false);
   const [steerError, setSteerError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [patchOpen, setPatchOpen] = useState(false);
+  const [exportingPatch, setExportingPatch] = useState(false);
 
   const agentsSeq = useRef(0);
   const reportSeq = useRef(0);
@@ -234,7 +237,32 @@ export function AgentsPanel({ dir, session, busy, onChanged }: AgentsPanelProps)
     setReportError(null);
     setSteerError(null);
     setSteerText("");
+    setPatchOpen(false);
     void loadReport(id, "initial");
+  };
+
+  const copyWorktreePatch = () => {
+    const patch = report?.worktree?.patch || "";
+    if (!patch) return;
+    navigator.clipboard?.writeText(patch).then(
+      () => toast("工作树补丁已复制到剪贴板", "success"),
+      () => toastError("无法复制补丁"),
+    );
+  };
+
+  const exportWorktreePatch = async () => {
+    const patch = report?.worktree?.patch || "";
+    if (!patch || !selectedAgent || exportingPatch) return;
+    setExportingPatch(true);
+    try {
+      const name = `${(selectedAgent.agent_profile || "agent").replace(/[^a-zA-Z0-9_-]/g, "-")}-${selectedAgent.id.slice(0, 8)}.patch`;
+      const path = await call("SaveTextFile", name, patch);
+      if (path) toast(`补丁已保存到 ${path}`, "success");
+    } catch (e) {
+      toastError(e, "无法保存补丁文件");
+    } finally {
+      setExportingPatch(false);
+    }
   };
 
   const sendSteer = async () => {
@@ -429,6 +457,67 @@ export function AgentsPanel({ dir, session, busy, onChanged }: AgentsPanelProps)
               </div>
 
               <div className="agents-transcript">
+                {report?.worktree && (
+                  <div className={cx("agents-wt-card", report.worktree.isolated && "is-isolated")}>
+                    <div className="agents-wt-head">
+                      <span className={cx("badge", report.worktree.isolated ? "badge-accent" : "badge-plain")}>
+                        {report.worktree.isolated && <GitFork size={11} />}
+                        {report.worktree.isolated ? "隔离工作树" : "共享工作区"}
+                      </span>
+                      {report.worktree.base_commit && (
+                        <span className="agents-wt-chip mono" title={`基线提交 ${report.worktree.base_commit}`}>
+                          基线 {report.worktree.base_commit.slice(0, 8)}
+                        </span>
+                      )}
+                      {report.worktree.isolated && (
+                        <span className="agents-wt-chip">
+                          {report.worktree.running
+                            ? "运行中"
+                            : report.worktree.worktree_alive
+                              ? "工作树存活"
+                              : report.worktree.merged
+                                ? "已合并"
+                                : "已归档（不可续跑）"}
+                        </span>
+                      )}
+                    </div>
+                    {report.worktree.recovery_note && (
+                      <div className="agents-wt-note">{report.worktree.recovery_note}</div>
+                    )}
+                    {report.worktree.isolated && ((report.worktree.changed_files?.length || 0) > 0 || report.worktree.patch) && (
+                      <div className="agents-wt-patch-bar">
+                        <button
+                          type="button"
+                          className="agents-wt-patch-toggle"
+                          onClick={() => setPatchOpen((v) => !v)}
+                        >
+                          {patchOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          <span>
+                            补丁改动（{report.worktree.changed_files?.length || 0} 个文件）
+                            {report.worktree.patch_truncated ? " · 已截断" : ""}
+                          </span>
+                        </button>
+                        {report.worktree.patch && (
+                          <div className="agents-wt-patch-actions">
+                            <Button size="sm" variant="ghost" onClick={copyWorktreePatch}>
+                              <Copy size={12} />
+                              复制补丁
+                            </Button>
+                            <Button size="sm" variant="ghost" disabled={exportingPatch} onClick={() => void exportWorktreePatch()}>
+                              {exportingPatch ? <Spinner /> : <FileDown size={12} />}
+                              导出 .patch
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {patchOpen && report.worktree.patch && (
+                      <div className="agents-wt-diff">
+                        <DiffView patch={report.worktree.patch} />
+                      </div>
+                    )}
+                  </div>
+                )}
                 {reportError && report && (
                   <div className="agents-inline-error">
                     <Hint tone="danger">{reportError}</Hint>
@@ -484,7 +573,9 @@ export function AgentsPanel({ dir, session, busy, onChanged }: AgentsPanelProps)
                   </Button>
                 </div>
                 <div className="agents-composer-hint">
-                  如果子代理仍在运行，引导消息将实时送达。
+                  {report?.worktree?.isolated && !report.worktree.worktree_alive && !report.worktree.running
+                    ? "该隔离工作树在进程退出后不可续跑，可复制或导出上方补丁后重新委派。"
+                    : "如果子代理仍在运行，引导消息将实时送达。"}
                 </div>
               </div>
             </div>

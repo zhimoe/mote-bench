@@ -11,7 +11,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { cx } from "../lib/format";
-import type { OpenTab } from "../types";
+import type { OpenTab, PendingInteraction } from "../types";
+import { PendingInbox } from "./PendingInbox";
 
 export interface TopBarProps {
   tabs: Array<OpenTab & { resolvedTitle: string; status?: "running" | "attention" | "done" | null; worktree?: boolean; worktreeBranch?: string }>;
@@ -27,6 +28,9 @@ export interface TopBarProps {
   terminalOpen: boolean;
   onToggleTerminal: () => void;
   onOpenPalette: () => void;
+  pendingItems?: PendingInteraction[];
+  onNavigatePending?: (dir: string, sessionId: string) => void;
+  onApprovePending?: (item: PendingInteraction, approved: boolean) => Promise<void>;
   isMac: boolean;
 }
 
@@ -45,6 +49,9 @@ export function TopBar(props: TopBarProps) {
     terminalOpen,
     onToggleTerminal,
     onOpenPalette,
+    pendingItems,
+    onNavigatePending,
+    onApprovePending,
     isMac,
   } = props;
   const stripRef = useRef<HTMLDivElement>(null);
@@ -175,6 +182,13 @@ export function TopBar(props: TopBarProps) {
 
       <div className="topbar-right no-drag">
         <div className="topbar-tools">
+          {onNavigatePending && onApprovePending && (
+            <PendingInbox
+              items={pendingItems || []}
+              onNavigate={onNavigatePending}
+              onApprove={onApprovePending}
+            />
+          )}
           <button
             type="button"
             className={cx("topbar-tool", terminalOpen && "active")}

@@ -1,6 +1,7 @@
 import type {
   AskOption,
   AskQuestion,
+  GoalState,
   History,
   ImageAttachment,
   Message,
@@ -44,6 +45,10 @@ export interface ApprovalPending {
   reason?: string;
   diff?: string;
   args?: Record<string, unknown>;
+  sourceSessionId?: string;
+  parentSessionId?: string;
+  agentProfile?: string;
+  expiresAt?: string;
 }
 
 export interface AskPending {
@@ -53,6 +58,10 @@ export interface AskPending {
   multiple: boolean;
   allowOther: boolean;
   questions: AskQuestion[];
+  sourceSessionId?: string;
+  parentSessionId?: string;
+  agentProfile?: string;
+  expiresAt?: string;
 }
 
 export type ConnectionState = "idle" | "connecting" | "connected" | "reconnecting" | "error";
@@ -92,6 +101,7 @@ export interface RuntimeState {
   interrupted?: boolean;
   startedAt?: number;
   awaitingDoneReload?: boolean;
+  goal?: GoalState | null;
 }
 
 export function emptyRuntime(dir: string, sessionId: string): RuntimeState {
@@ -113,6 +123,7 @@ export function emptyRuntime(dir: string, sessionId: string): RuntimeState {
     model: null,
     thinkingLevel: "",
     mode: "",
+    goal: null,
   };
 }
 
@@ -144,6 +155,10 @@ export function approvalFromPayload(payload: Record<string, any> | undefined): A
     reason: typeof p.reason === "string" ? p.reason : undefined,
     diff: typeof p.diff === "string" ? p.diff : undefined,
     args: p.args && typeof p.args === "object" ? (p.args as Record<string, unknown>) : undefined,
+    sourceSessionId: typeof p.source_session_id === "string" && p.source_session_id ? p.source_session_id : undefined,
+    parentSessionId: typeof p.parent_session_id === "string" && p.parent_session_id ? p.parent_session_id : undefined,
+    agentProfile: typeof p.agent_profile === "string" && p.agent_profile ? p.agent_profile : undefined,
+    expiresAt: typeof p.expires_at === "string" && p.expires_at ? p.expires_at : undefined,
   };
 }
 
@@ -167,6 +182,10 @@ export function askFromPayload(payload: Record<string, any> | undefined): AskPen
     multiple: Boolean(p.multiple),
     allowOther: Boolean(p.allow_other),
     questions,
+    sourceSessionId: typeof p.source_session_id === "string" && p.source_session_id ? p.source_session_id : undefined,
+    parentSessionId: typeof p.parent_session_id === "string" && p.parent_session_id ? p.parent_session_id : undefined,
+    agentProfile: typeof p.agent_profile === "string" && p.agent_profile ? p.agent_profile : undefined,
+    expiresAt: typeof p.expires_at === "string" && p.expires_at ? p.expires_at : undefined,
   };
 }
 
@@ -190,13 +209,15 @@ export function runtimeFromSnapshot(
   history: History,
   state: SessionState,
   optimistic?: Message | null,
+  goal?: GoalState | null,
 ): RuntimeState {
   const messages = history.messages || [];
   const pendingUser = optimistic ? reconcilePendingUser([optimistic], messages) : [];
   const approvals = (state.pending_approvals || []).map((ev) => approvalFromPayload(ev.payload));
   const asks = (state.pending_asks || []).map((ev) => askFromPayload(ev.payload));
   const draftText = state.draft || history.draft || "";
-  const segments: Segment[] = state.busy && draftText ? [{ kind: "text", text: draftText }] : [];
+  const busy = Boolean(state.busy || goal?.status === "running");
+  const segments: Segment[] = busy && draftText ? [{ kind: "text", text: draftText }] : [];
   return {
     directory: dir,
     sessionId,
@@ -205,7 +226,7 @@ export function runtimeFromSnapshot(
     messages,
     pendingUser,
     segments,
-    busy: Boolean(state.busy),
+    busy,
     activeTurnId: state.active_turn_id || undefined,
     lastSeq: history.lastSeq,
     plan: [],
@@ -221,8 +242,9 @@ export function runtimeFromSnapshot(
     mode: state.mode || "",
     lastStopReason: state.latest_run?.stop_reason || state.last_turn?.stop_reason,
     lastDurationMs: state.last_turn?.duration_ms,
-    interrupted: state.latest_run?.status === "interrupted",
-    startedAt: state.busy ? Date.now() : undefined,
+    interrupted: state.latest_run?.status === "interrupted" || goal?.status === "interrupted",
+    startedAt: busy ? Date.now() : undefined,
+    goal: goal ?? null,
   };
 }
 
@@ -449,6 +471,16 @@ export function applySessionEvent(rt: RuntimeState, ev: MoteEvent): RuntimeState
     case "notice": {
       const msg = String(p.message || p.text || "");
       if (msg) next.segments = [...rt.segments, { kind: "notice", text: msg }];
+      if (p.kind === "goal_finished") {
+        next.busy = false;
+        next.stopping = false;
+        if (rt.goal) {
+          next.goal = {
+            ...rt.goal,
+            status: typeof p.status === "string" && p.status ? p.status : p.success ? "completed" : rt.goal.status,
+          };
+        }
+      }
       break;
     }
     case "compaction": {

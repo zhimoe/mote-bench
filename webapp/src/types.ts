@@ -201,6 +201,94 @@ export interface PromptResult {
   sessionId: string;
 }
 
+export type GoalStatus =
+  | "running"
+  | "completed"
+  | "blocked"
+  | "cancelled"
+  | "budget_exceeded"
+  | "max_cycles"
+  | "interrupted";
+
+export interface GoalRequest {
+  goal: string;
+  verify?: string;
+  max_cycles?: number;
+  max_cost_usd?: number;
+  model?: ModelRef | null;
+  mode?: string;
+  effort?: string;
+}
+
+export interface GoalStartResult {
+  run_id: string;
+  goal_id: string;
+  session_id?: string;
+}
+
+export interface GoalState {
+  id: string;
+  session_id: string;
+  goal: string;
+  verify_command?: string;
+  status: GoalStatus | string;
+  cycle: number;
+  max_cycles: number;
+  max_cost_usd?: number;
+  total_steps: number;
+  total_tool_calls: number;
+  total_cost_usd: number;
+  usage?: Usage;
+  base_commit?: string;
+  changed_files?: string[];
+  last_external_action?: string;
+  milestones?: string[];
+  dead_ends?: string[];
+  last_verify_ok: boolean;
+  last_verify_summary?: string;
+  last_error?: string;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string;
+}
+
+export interface GoalRecoveryReport {
+  goal: GoalState;
+  current_head?: string;
+  head_changed?: boolean;
+  dirty_files?: string[];
+  remaining_cost_usd?: number;
+  remaining_cycles?: number;
+  can_resume: boolean;
+  warnings?: string[];
+}
+
+export interface PendingInteraction {
+  id: string;
+  kind: "approval" | "ask" | string;
+  directory?: string;
+  workspace_name?: string;
+  workspace?: string;
+  session_id: string;
+  parent_session_id?: string;
+  session_title?: string;
+  agent_profile?: string;
+  turn_id?: string;
+  tool_name?: string;
+  risk_level?: string;
+  summary?: string;
+  reason?: string;
+  diff?: string;
+  args?: Record<string, unknown>;
+  question?: string;
+  options?: string[];
+  multiple?: boolean;
+  allow_other?: boolean;
+  questions?: AskQuestion[];
+  created_at: string;
+  expires_at?: string;
+}
+
 export interface QueueState {
   steering: QueuedPrompt[];
   followup: QueuedPrompt[];
@@ -314,9 +402,24 @@ export interface SheetPreview {
   truncatedCols?: boolean;
 }
 
+export interface AgentWorktreeInfo {
+  isolated: boolean;
+  base_commit?: string;
+  includes_uncommitted: boolean;
+  worktree_alive: boolean;
+  running: boolean;
+  can_followup: boolean;
+  merged?: boolean;
+  changed_files?: string[];
+  patch?: string;
+  patch_truncated?: boolean;
+  recovery_note?: string;
+}
+
 export interface AgentReport {
   session: Session;
   messages: Message[];
+  worktree?: AgentWorktreeInfo | null;
 }
 
 export interface Capabilities {

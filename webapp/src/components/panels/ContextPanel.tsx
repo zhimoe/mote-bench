@@ -21,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  Target,
   Trash2,
   X,
   XCircle,
@@ -31,6 +32,8 @@ import type {
   Checkpoint,
   CheckpointPreview,
   FileDiff as FileDiffType,
+  GoalRequest,
+  GoalState,
   Message,
   PlanItem,
   QueueState,
@@ -52,6 +55,7 @@ import {
 } from "../ui";
 import { basename, cx, dirname, formatCost, formatNumber, relativeTime, modeLabel } from "../../lib/format";
 import DiffView from "./DiffView";
+import { GoalCard } from "../GoalCard";
 import {
   CopyButton,
   DiffStat,
@@ -67,6 +71,8 @@ export interface ContextPanelProps {
   dir: string;
   session: Session | null;
   sessionState: SessionState | null;
+  goal?: GoalState | null;
+  stopping?: boolean;
   messages: Message[];
   plan: PlanItem[];
   busy: boolean;
@@ -74,6 +80,8 @@ export interface ContextPanelProps {
   onOpenSession?: (session: Session) => void;
   onPlanChange?: (plan: PlanItem[]) => void;
   onApprovePlan?: (plan: PlanItem[], note?: string) => void;
+  onStopGoal?: () => void;
+  onResumeGoal?: (req: GoalRequest) => void;
 }
 
 type PlanKey = "completed" | "in_progress" | "failed" | "skipped" | "pending";
@@ -118,6 +126,8 @@ export function ContextPanel({
   dir,
   session,
   sessionState,
+  goal,
+  stopping,
   messages,
   plan,
   busy,
@@ -125,6 +135,8 @@ export function ContextPanel({
   onOpenSession,
   onPlanChange,
   onApprovePlan,
+  onStopGoal,
+  onResumeGoal,
 }: ContextPanelProps): JSX.Element {
   const sessionId = session?.id || "";
 
@@ -132,6 +144,7 @@ export function ContextPanel({
   const [changes, setChanges] = useState<ChangeSet | null>(null);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [queue, setQueue] = useState<QueueState | null>(null);
+  const [fetchedGoal, setFetchedGoal] = useState<GoalState | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -156,17 +169,19 @@ export function ContextPanel({
       if (mode === "initial") setLoading(true);
       else if (mode === "refresh") setRefreshing(true);
       try {
-        const [u, c, cps, q] = await Promise.all([
+        const [u, c, cps, q, g] = await Promise.all([
           call("SessionUsage", dir, sessionId),
           call("Changes", dir, sessionId),
           call("Checkpoints", dir, sessionId).catch(() => [] as Checkpoint[]),
           call("Queue", dir, sessionId).catch(() => null as QueueState | null),
+          call("GoalStatus", dir, sessionId).catch(() => null as GoalState | null),
         ]);
         if (seq !== reqSeq.current) return;
         setUsage(u);
         setChanges(c);
         setCheckpoints(Array.isArray(cps) ? cps : []);
         if (q) setQueue({ steering: q.steering || [], followup: q.followup || [] });
+        setFetchedGoal(g || null);
         setError(null);
       } catch (e) {
         if (seq !== reqSeq.current) return;
@@ -193,6 +208,7 @@ export function ContextPanel({
     setChanges(null);
     setCheckpoints([]);
     setQueue(null);
+    setFetchedGoal(null);
     setError(null);
     setCpModal(null);
     setLoading(true);
@@ -222,7 +238,8 @@ export function ContextPanel({
     };
   }, [dir, sessionId, queueSignal]);
 
-  const isBusy = busy || !!sessionState?.busy;
+  const effectiveGoal = goal ?? fetchedGoal;
+  const isBusy = busy || !!sessionState?.busy || effectiveGoal?.status === "running";
   const stopText = `${sessionState?.last_turn?.stop_reason || ""} ${sessionState?.latest_run?.status || ""} ${sessionState?.latest_run?.stop_reason || ""}`;
   const interrupted = !isBusy && /interrupt|cancel|abort/i.test(stopText);
   const statusTone = isBusy ? "running" : interrupted ? "interrupted" : "idle";
@@ -572,6 +589,26 @@ export function ContextPanel({
                 <CopyButton text={session.id} label="复制会话 ID" toastLabel="会话 ID" />
               </div>
             </section>
+
+            {/* -------------------------------------------------------------- goal */}
+            {effectiveGoal && (
+              <section className="rp-card ctx-section">
+                <SectionHead
+                  icon={<Target size={14} />}
+                  title="自主目标"
+                />
+                <GoalCard
+                  dir={dir}
+                  sessionId={session.id}
+                  goal={effectiveGoal}
+                  variant="panel"
+                  stopping={stopping}
+                  onStop={onStopGoal}
+                  onRefresh={() => void load("refresh")}
+                  onResumeGoal={onResumeGoal}
+                />
+              </section>
+            )}
 
             {/* ----------------------------------------------------- quick actions */}
             <section className="ctx-actions-grid" aria-label="快捷操作">

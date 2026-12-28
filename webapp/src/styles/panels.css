@@ -4247,3 +4247,140 @@
   padding: 4px;
   box-shadow: var(--shadow-lg, var(--shadow-md));
 }
+
+/* --------------------------------------------------------------- goal panel */
+
+.goal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.goal-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.goal-panel-head .btn,
+.goal-panel-head .icon-btn {
+  margin-left: auto;
+}
+
+.goal-panel-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.goal-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.goal-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 240ms var(--ease);
+}
+
+.goal-progress-fill.is-success {
+  background: var(--green);
+}
+
+.goal-progress-fill.is-warn {
+  background: var(--amber);
+}
+
+.goal-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.goal-foot-meta {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+/* ----------------------------------------------------- agent worktree card */
+
+.agents-wt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.agents-wt-card.is-isolated {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface));
+}
+
+.agents-wt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.agents-wt-chip {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-faint);
+  background: var(--panel-solid);
+}
+
+.agents-wt-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.agents-wt-patch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.agents-wt-patch-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.agents-wt-patch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agents-wt-diff {
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-solid);
+}
+
+

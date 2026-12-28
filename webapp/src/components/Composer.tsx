@@ -17,7 +17,9 @@ import {
   Paperclip,
   ShieldCheck,
   Slash,
+  SlidersHorizontal,
   Square,
+  Target,
   Terminal,
   X,
   Zap,
@@ -28,6 +30,7 @@ import { attachmentLabel, isPdfAttachment } from "../lib/attachments";
 import { cx, formatBytes, formatCost, formatNumber } from "../lib/format";
 import type {
   CustomCommandView,
+  GoalRequest,
   ImageAttachment,
   ModelInfo,
   ModelsReport,
@@ -63,9 +66,11 @@ export interface ComposerProps {
   injectNonce?: number;
   draftEnv?: "local" | "worktree";
   draftBaseBranch?: string;
+  goalSupported?: boolean;
   onSelectDraftEnv?: (env: "local" | "worktree", baseBranch?: string) => void;
   onSelectDraftBaseBranch?: (branch: string) => void;
   onSend: (req: PromptRequest) => Promise<boolean> | boolean | void;
+  onStartGoal?: (req: GoalRequest) => Promise<boolean> | boolean | void;
   onStop: () => void;
   onSelectModel: (provider: string, model: string) => void;
   onSelectEffort: (level: string) => void;
@@ -152,6 +157,7 @@ function stripFrontmatter(content: string): string {
 }
 
 const BUILTIN_SLASH: Array<{ id: string; label: string; desc: string; icon: React.ReactNode }> = [
+  { id: "goal", label: "目标模式", desc: "设定可验收目标，自动多轮执行直至通过", icon: <Target size={14} /> },
   { id: "plan", label: "规划模式", desc: "切换到只读规划", icon: <ClipboardList size={14} /> },
   { id: "auto", label: "自动模式", desc: "自动批准读取、工作区写入与普通命令", icon: <ShieldCheck size={14} /> },
   { id: "yolo", label: "全部放行模式", desc: "跳过常规审批，保留拒绝规则与敏感保护", icon: <Zap size={14} /> },
@@ -185,9 +191,11 @@ export function Composer(props: ComposerProps) {
     injectNonce,
     draftEnv,
     draftBaseBranch,
+    goalSupported,
     onSelectDraftEnv,
     onSelectDraftBaseBranch,
     onSend,
+    onStartGoal,
     onStop,
     onSelectModel,
     onSelectEffort,
@@ -208,6 +216,11 @@ export function Composer(props: ComposerProps) {
   const [files, setFiles] = useState<PickedAttachment[]>([]);
   const [boundSkill, setBoundSkill] = useState<SkillRecord | null>(null);
   const [queueMode, setQueueMode] = useState<"queue" | "steer">("queue");
+  const [goalMode, setGoalMode] = useState(false);
+  const [goalAdvanced, setGoalAdvanced] = useState(false);
+  const [goalVerify, setGoalVerify] = useState("");
+  const [goalMaxCycles, setGoalMaxCycles] = useState("");
+  const [goalMaxCost, setGoalMaxCost] = useState("");
   const [sending, setSending] = useState(false);
   const [openMenu, setOpenMenu] = useState<"model" | "mode" | "effort" | "env" | "branch" | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
@@ -241,9 +254,13 @@ export function Composer(props: ComposerProps) {
   }, [draftKey, restored, images, files]);
 
   const hasAttachments = images.length + files.length > 0;
+  const canGoal = Boolean(onStartGoal) && goalSupported !== false;
   useEffect(() => {
     if (hasAttachments || !busy) setQueueMode("queue");
   }, [busy, hasAttachments]);
+  useEffect(() => {
+    if (busy || !canGoal) setGoalMode(false);
+  }, [busy, canGoal]);
 
   // Inject text coming from panel actions (diff comments, editor selections).
   useEffect(() => {
@@ -430,7 +447,11 @@ export function Composer(props: ComposerProps) {
       if (loweredKeys.some((k) => k.includes(query)) || label.toLowerCase().includes(query)) return 2;
       return 3;
     };
-    const available = sessionId ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => !["compact", "export", "fork"].includes(c.id));
+    const available = BUILTIN_SLASH.filter((c) => {
+      if (!sessionId && ["compact", "export", "fork"].includes(c.id)) return false;
+      if (c.id === "goal" && (!canGoal || busy)) return false;
+      return true;
+    });
     const builtins = available
       .filter((c) => !query || c.id.includes(query) || c.label.toLowerCase().includes(query))
       .map((c) => ({
@@ -578,7 +599,11 @@ export function Composer(props: ComposerProps) {
         el?.focus();
       });
     } else if (item.kind === "builtin") {
-      if (["auto", "plan", "yolo"].includes(item.id)) {
+      if (item.id === "goal") {
+        setGoalMode(true);
+        setText("");
+        requestAnimationFrame(() => el?.focus());
+      } else if (["auto", "plan", "yolo"].includes(item.id)) {
         onSelectMode(item.id);
         setText("");
       } else if (item.id === "clear") {
@@ -633,6 +658,59 @@ export function Composer(props: ComposerProps) {
   const submit = async () => {
     if (sending || !restored) return;
     const trimmed = text.trim();
+    if (goalMode && onStartGoal) {
+      if (!trimmed && !boundSkill) return;
+      if (hasAttachments) {
+        toastError("目标模式暂不支持直接附带图片或文件，请先移除附件或用 @ 引用工作区文件");
+        return;
+      }
+      let maxCycles: number | undefined;
+      if (goalMaxCycles.trim()) {
+        const parsed = Number(goalMaxCycles.trim());
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 30) {
+          toastError("最大轮数需为 1 到 30 之间的整数");
+          return;
+        }
+        maxCycles = parsed;
+      }
+      let maxCost: number | undefined;
+      if (goalMaxCost.trim()) {
+        const parsed = Number(goalMaxCost.trim());
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          toastError("费用上限需为大于 0 的数字");
+          return;
+        }
+        maxCost = parsed;
+      }
+      const skillName = boundSkill?.name || boundSkill?.dir || "";
+      const goalBody = boundSkill
+        ? `请先调用 load_skill("${skillName}") 并严格遵循该技能指令完成以下目标：\n\n${trimmed || "请按该技能流程完成当前工作区目标。"}`
+        : trimmed;
+      setSending(true);
+      try {
+        const result = await onStartGoal({
+          goal: goalBody,
+          verify: goalVerify.trim() || undefined,
+          max_cycles: maxCycles,
+          max_cost_usd: maxCost,
+        });
+        if (result === false) return;
+        setText("");
+        setBoundSkill(null);
+        setGoalMode(false);
+        setGoalAdvanced(false);
+        setMention(null);
+        try {
+          localStorage.removeItem(draftKey);
+        } catch {
+          /* ignore */
+        }
+      } finally {
+        setSending(false);
+        requestAnimationFrame(() => textareaRef.current?.focus());
+      }
+      return;
+    }
     if (!trimmed && !boundSkill && images.length === 0 && files.length === 0) return;
     const taskBody =
       trimmed ||
@@ -723,7 +801,92 @@ export function Composer(props: ComposerProps) {
   const branchOptions = repoInfo?.branches || [];
 
   return (
-    <div ref={rootRef} className={cx("composer", hero && "composer-hero", busy && "is-busy")}>
+    <div ref={rootRef} className={cx("composer", hero && "composer-hero", busy && "is-busy", goalMode && "is-goal")}>
+      {goalMode && (
+        <div className="composer-goal-bar">
+          <div className="composer-goal-head">
+            <span className="composer-goal-badge">
+              <Target size={13} />
+              目标模式
+            </span>
+            <span className="composer-goal-desc">自动多轮执行直至验收通过或达到上限</span>
+            {!goalAdvanced && (goalVerify.trim() || goalMaxCycles.trim() || goalMaxCost.trim()) && (
+              <span className="composer-goal-chips">
+                {goalVerify.trim() && <span className="composer-goal-chip mono">验证: {goalVerify.trim()}</span>}
+                {goalMaxCycles.trim() && <span className="composer-goal-chip mono">≤{goalMaxCycles.trim()} 轮</span>}
+                {goalMaxCost.trim() && <span className="composer-goal-chip mono">≤${goalMaxCost.trim()}</span>}
+              </span>
+            )}
+            <div className="composer-goal-actions">
+              <button
+                type="button"
+                className={cx("composer-goal-btn", goalAdvanced && "active")}
+                onClick={() => setGoalAdvanced((v) => !v)}
+              >
+                <SlidersHorizontal size={12} />
+                高级选项
+              </button>
+              <button
+                type="button"
+                className="composer-goal-close"
+                aria-label="退出目标模式"
+                title="退出目标模式"
+                onClick={() => setGoalMode(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+          {goalAdvanced && (
+            <div className="composer-goal-fields">
+              <label className="composer-goal-field is-verify">
+                <span>验证命令</span>
+                <div className="composer-goal-input-row">
+                  <input
+                    className="composer-goal-input mono"
+                    placeholder="留空不自动跑命令，或填 auto / go test ./..."
+                    value={goalVerify}
+                    onChange={(e) => setGoalVerify(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={cx("composer-goal-preset", goalVerify.trim() === "auto" && "active")}
+                    title="自动检测项目测试命令"
+                    onClick={() => setGoalVerify(goalVerify.trim() === "auto" ? "" : "auto")}
+                  >
+                    auto
+                  </button>
+                </div>
+              </label>
+              <label className="composer-goal-field is-num">
+                <span>最大轮数</span>
+                <input
+                  className="composer-goal-input mono"
+                  type="number"
+                  min={1}
+                  max={30}
+                  step={1}
+                  placeholder="默认 8"
+                  value={goalMaxCycles}
+                  onChange={(e) => setGoalMaxCycles(e.target.value)}
+                />
+              </label>
+              <label className="composer-goal-field is-num">
+                <span>费用上限 ($)</span>
+                <input
+                  className="composer-goal-input mono"
+                  type="number"
+                  min={0.01}
+                  step={0.5}
+                  placeholder="不限"
+                  value={goalMaxCost}
+                  onChange={(e) => setGoalMaxCost(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      )}
       {images.length > 0 && (
         <div className="composer-attachments">
           {images.map((img, i) => (
@@ -791,7 +954,11 @@ export function Composer(props: ComposerProps) {
         value={text}
         rows={1}
         spellCheck={false}
-        placeholder={placeholder || (busy ? (queueMode === "steer" ? "引导当前回合…" : "为当前会话排队一条后续消息…") : "描述你想构建、修复或调查的内容…")}
+        placeholder={
+          goalMode
+            ? "描述你要达成的目标（例如：修复所有失败测试并补充边界用例）…"
+            : placeholder || (busy ? (queueMode === "steer" ? "引导当前回合…" : "为当前会话排队一条后续消息…") : "描述你想构建、修复或调查的内容…")
+        }
         onChange={onInput}
         onKeyDown={onKeyDown}
         onCompositionStart={() => (composingRef.current = true)}
@@ -875,13 +1042,38 @@ export function Composer(props: ComposerProps) {
           <button
             type="button"
             className="composer-tool icon-only"
-            title="添加附件（图片、PDF 与文件）"
+            title={goalMode ? "目标模式暂不支持直接添加附件，请用 @ 引用文件" : "添加附件（图片、PDF 与文件）"}
             aria-label="添加附件"
             onClick={() => void pickAttachments()}
-            disabled={images.length >= 4 && files.length >= 6}
+            disabled={goalMode || (images.length >= 4 && files.length >= 6)}
           >
             <Paperclip size={15} />
           </button>
+
+          {onStartGoal && (
+            <button
+              type="button"
+              className={cx("composer-tool composer-goal-toggle", goalMode && "is-active")}
+              title={
+                goalSupported === false
+                  ? "当前 Mote 内核版本不支持目标模式，请升级运行时"
+                  : busy
+                    ? "当前会话运行中，等待结束后可启动目标"
+                    : goalMode
+                      ? "退出目标模式"
+                      : "目标模式：自动多轮执行并验收"
+              }
+              aria-pressed={goalMode}
+              disabled={!canGoal || busy}
+              onClick={() => {
+                setGoalMode((v) => !v);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            >
+              <Target size={14} />
+              <span className="composer-tool-label">目标</span>
+            </button>
+          )}
 
           {canPickEnv && (
             <div className="composer-tool-wrap">
@@ -1230,13 +1422,13 @@ export function Composer(props: ComposerProps) {
           )}
           <button
             type="button"
-            className="composer-send"
-            title={busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
-            aria-label="发送"
-            disabled={!restored || sending || (!text.trim() && !boundSkill && !hasAttachments)}
+            className={cx("composer-send", goalMode && "is-goal")}
+            title={goalMode ? "启动目标 (↵)" : busy ? (queueMode === "steer" ? "发送引导指令" : "加入队列") : "发送 (↵)"}
+            aria-label={goalMode ? "启动目标" : "发送"}
+            disabled={!restored || sending || (goalMode ? !text.trim() && !boundSkill : !text.trim() && !boundSkill && !hasAttachments)}
             onClick={() => void submit()}
           >
-            {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ArrowUp size={17} strokeWidth={2.4} />}
+            {sending ? <span className="spinner" style={{ width: 14, height: 14 }} /> : goalMode ? <Target size={16} /> : <ArrowUp size={17} strokeWidth={2.4} />}
           </button>
         </div>
       </div>

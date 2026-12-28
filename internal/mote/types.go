@@ -10,6 +10,10 @@ import (
 // the requested cursor and the caller must reload the transcript snapshot.
 var ErrResync = errors.New("session event cursor expired")
 
+// ErrGoalUnsupported is returned when the active Mote runtime does not expose
+// the HTTP autonomous goal endpoints.
+var ErrGoalUnsupported = errors.New("当前 Mote 内核版本不支持目标模式，请升级运行时")
+
 type Session struct {
 	ID             string    `json:"id"`
 	Title          string    `json:"title"`
@@ -165,6 +169,85 @@ type PromptResult struct {
 	SessionID string `json:"sessionId"`
 }
 
+type GoalRequest struct {
+	Goal       string    `json:"goal"`
+	Verify     string    `json:"verify,omitempty"`
+	MaxCycles  int       `json:"max_cycles,omitzero"`
+	MaxCostUSD float64   `json:"max_cost_usd,omitzero"`
+	Model      *ModelRef `json:"model,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
+	Effort     string    `json:"effort,omitempty"`
+}
+
+type GoalStartResult struct {
+	RunID     string `json:"run_id"`
+	GoalID    string `json:"goal_id"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+type GoalState struct {
+	ID                 string    `json:"id"`
+	SessionID          string    `json:"session_id"`
+	Goal               string    `json:"goal"`
+	VerifyCommand      string    `json:"verify_command,omitempty"`
+	Status             string    `json:"status"`
+	Cycle              int       `json:"cycle"`
+	MaxCycles          int       `json:"max_cycles"`
+	MaxCostUSD         float64   `json:"max_cost_usd,omitzero"`
+	TotalSteps         int       `json:"total_steps"`
+	TotalToolCalls     int       `json:"total_tool_calls"`
+	TotalCostUSD       float64   `json:"total_cost_usd"`
+	Usage              Usage     `json:"usage"`
+	BaseCommit         string    `json:"base_commit,omitempty"`
+	ChangedFiles       []string  `json:"changed_files,omitempty"`
+	LastExternalAction string    `json:"last_external_action,omitempty"`
+	Milestones         []string  `json:"milestones,omitempty"`
+	DeadEnds           []string  `json:"dead_ends,omitempty"`
+	LastVerifyOK       bool      `json:"last_verify_ok"`
+	LastVerifySummary  string    `json:"last_verify_summary,omitempty"`
+	LastError          string    `json:"last_error,omitempty"`
+	StartedAt          time.Time `json:"started_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	FinishedAt         time.Time `json:"finished_at,omitzero"`
+}
+
+type GoalRecoveryReport struct {
+	Goal             GoalState `json:"goal"`
+	CurrentHead      string    `json:"current_head,omitempty"`
+	HeadChanged      bool      `json:"head_changed,omitzero"`
+	DirtyFiles       []string  `json:"dirty_files,omitempty"`
+	RemainingCostUSD float64   `json:"remaining_cost_usd,omitzero"`
+	RemainingCycles  int       `json:"remaining_cycles,omitzero"`
+	CanResume        bool      `json:"can_resume"`
+	Warnings         []string  `json:"warnings,omitempty"`
+}
+
+type PendingInteraction struct {
+	ID              string         `json:"id"`
+	Kind            string         `json:"kind"`
+	Directory       string         `json:"directory,omitempty"`
+	WorkspaceName   string         `json:"workspace_name,omitempty"`
+	Workspace       string         `json:"workspace,omitempty"`
+	SessionID       string         `json:"session_id"`
+	ParentSessionID string         `json:"parent_session_id,omitempty"`
+	SessionTitle    string         `json:"session_title,omitempty"`
+	AgentProfile    string         `json:"agent_profile,omitempty"`
+	TurnID          string         `json:"turn_id,omitempty"`
+	ToolName        string         `json:"tool_name,omitempty"`
+	RiskLevel       string         `json:"risk_level,omitempty"`
+	Summary         string         `json:"summary,omitempty"`
+	Reason          string         `json:"reason,omitempty"`
+	Diff            string         `json:"diff,omitempty"`
+	Args            map[string]any `json:"args,omitempty"`
+	Question        string         `json:"question,omitempty"`
+	Options         []string       `json:"options,omitempty"`
+	Multiple        bool           `json:"multiple,omitzero"`
+	AllowOther      bool           `json:"allow_other,omitzero"`
+	Questions       []AskQuestion  `json:"questions,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	ExpiresAt       time.Time      `json:"expires_at,omitzero"`
+}
+
 type QueueState struct {
 	Revision int64          `json:"revision,omitempty"`
 	Steering []QueuedPrompt `json:"steering"`
@@ -270,9 +353,24 @@ type Artifact struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type AgentWorktreeInfo struct {
+	Isolated            bool     `json:"isolated"`
+	BaseCommit          string   `json:"base_commit,omitempty"`
+	IncludesUncommitted bool     `json:"includes_uncommitted"`
+	WorktreeAlive       bool     `json:"worktree_alive"`
+	Running             bool     `json:"running"`
+	CanFollowUp         bool     `json:"can_followup"`
+	Merged              bool     `json:"merged,omitzero"`
+	ChangedFiles        []string `json:"changed_files,omitempty"`
+	Patch               string   `json:"patch,omitempty"`
+	PatchTruncated      bool     `json:"patch_truncated,omitzero"`
+	RecoveryNote        string   `json:"recovery_note,omitempty"`
+}
+
 type AgentReport struct {
-	Session  Session   `json:"session"`
-	Messages []Message `json:"messages"`
+	Session  Session            `json:"session"`
+	Messages []Message          `json:"messages"`
+	Worktree *AgentWorktreeInfo `json:"worktree,omitempty"`
 }
 
 // --- Capabilities, catalog, and diagnostics ---------------------------------

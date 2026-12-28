@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -498,6 +500,92 @@ func (d *Desktop) Cancel(ctx context.Context, dir, id string) (opErr error) {
 	return srv.Client().Cancel(ctx, id)
 }
 
+func (d *Desktop) StartGoal(ctx context.Context, dir, id string, req mote.GoalRequest) (result mote.GoalStartResult, opErr error) {
+	defer func() { d.record(dir, id, "goal.start", strings.TrimSpace(req.Verify), opErr) }()
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return result, err
+	}
+	client := srv.Client()
+	if req.Model != nil && strings.TrimSpace(req.Model.Provider) != "" && strings.TrimSpace(req.Model.ID) != "" {
+		if err := client.SetSessionModel(ctx, id, req.Model.Provider, req.Model.ID); err != nil {
+			return result, err
+		}
+	}
+	if mode := strings.TrimSpace(req.Mode); mode != "" {
+		if _, err := client.SetSessionMode(ctx, id, mode); err != nil {
+			return result, err
+		}
+	}
+	if strings.TrimSpace(req.Effort) != "" {
+		if _, err := client.SetEffort(ctx, id, req.Effort); err != nil {
+			return result, err
+		}
+	}
+	if strings.TrimSpace(req.Goal) == "" {
+		return result, errors.New("请输入要达成的目标")
+	}
+	return client.StartGoal(ctx, id, req)
+}
+
+func (d *Desktop) GoalStatus(ctx context.Context, dir, id string) (*mote.GoalState, error) {
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return srv.Client().GoalStatus(ctx, id)
+}
+
+func (d *Desktop) StopGoal(ctx context.Context, dir, id string) (stopped bool, opErr error) {
+	defer func() { d.record(dir, id, "goal.stop", fmt.Sprintf("stopped=%v", stopped), opErr) }()
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	return srv.Client().StopGoal(ctx, id)
+}
+
+func (d *Desktop) GoalRecovery(ctx context.Context, dir, id string) (*mote.GoalRecoveryReport, error) {
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return srv.Client().GoalRecovery(ctx, id)
+}
+
+// PendingInteractions aggregates active approvals and asks across all currently
+// running workspace servers (including background subagents) without spawning
+// idle servers.
+func (d *Desktop) PendingInteractions(ctx context.Context) ([]mote.PendingInteraction, error) {
+	if d.mote == nil || d.folders == nil {
+		return []mote.PendingInteraction{}, nil
+	}
+	folders := d.folders.List()
+	out := make([]mote.PendingInteraction, 0)
+	for _, folder := range folders {
+		srv := d.mote.Running(folder.Directory)
+		if srv == nil {
+			continue
+		}
+		items, err := srv.Client().PendingInteractions(ctx)
+		if err != nil {
+			continue
+		}
+		for _, item := range items {
+			item.Directory = folder.Directory
+			item.WorkspaceName = folder.Name
+			out = append(out, item)
+		}
+	}
+	slices.SortFunc(out, func(a, b mote.PendingInteraction) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
 func (d *Desktop) Queue(ctx context.Context, dir, id string) (mote.QueueState, error) {
 	srv, err := d.serverFor(ctx, dir)
 	if err != nil {
@@ -742,6 +830,14 @@ func (d *Desktop) AgentReport(ctx context.Context, dir, id, agentID string) (mot
 		return mote.AgentReport{}, err
 	}
 	return srv.Client().AgentReport(ctx, id, agentID)
+}
+
+func (d *Desktop) AgentPatch(ctx context.Context, dir, id, agentID string) (*mote.AgentWorktreeInfo, error) {
+	srv, err := d.serverFor(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return srv.Client().AgentPatch(ctx, id, agentID)
 }
 
 func (d *Desktop) SteerAgent(ctx context.Context, dir, id, agentID, text string) error {

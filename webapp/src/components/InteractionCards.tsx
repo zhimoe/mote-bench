@@ -10,7 +10,7 @@ import {
   Square,
   XCircle,
 } from "lucide-react";
-import { cx } from "../lib/format";
+import { clockTime, cx } from "../lib/format";
 import type { ApprovalPending, AskPending } from "../lib/runtime";
 import type { AskOption, AskQuestion } from "../types";
 import { toastError } from "./ui";
@@ -106,6 +106,14 @@ export function ApprovalCard({
             需要审批
             <span className="appr-tool mono">{approval.toolName}</span>
             <span className={cx("badge", riskClass(approval.riskLevel))}>{riskLabel(approval.riskLevel)}</span>
+            {approval.agentProfile && (
+              <span className="badge badge-accent">后台子代理 · {approval.agentProfile}</span>
+            )}
+            {approval.expiresAt && (
+              <span className="appr-expires mono" title={`过期时间 ${approval.expiresAt}`}>
+                截止 {clockTime(approval.expiresAt)}
+              </span>
+            )}
           </div>
           <div className="appr-summary">{approval.summary}</div>
           {approval.reason && <div className="appr-reason">{approval.reason}</div>}

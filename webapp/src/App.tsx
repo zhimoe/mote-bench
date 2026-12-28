@@ -17,6 +17,7 @@ import {
 import { call, on } from "./bridge";
 import { composePromptWithAttachments, uploadPickedAttachments } from "./lib/attachments";
 import { cx, normalizePermissionMode } from "./lib/format";
+import { goalStatusMeta, isGoalRunning, supportsGoalCapability } from "./lib/goal";
 import {
   applySessionEvent,
   emptyRuntime,
@@ -37,11 +38,13 @@ import type {
   AttachmentMeta,
   CustomCommandView,
   Folder,
+  GoalRequest,
   History as HistoryT,
   ImageAttachment,
   Message,
   ModelsReport,
   OpenTab,
+  PendingInteraction,
   PlanItem,
   PromptRequest,
   ProvidersState,
@@ -238,6 +241,7 @@ export default function App() {
   const historySeqRef = useRef<Record<string, number>>({});
 
   const [statusByKey, setStatusByKey] = useState<Record<string, SessionStatusKind>>({});
+  const [pendingItems, setPendingItems] = useState<PendingInteraction[]>([]);
   const [draftConfigs, setDraftConfigs, draftConfigsRef] = usePersisted<Record<string, DraftConfig>>("mote.draftConfigs", {});
 
   const catalogReq = useRef(0);
@@ -339,6 +343,15 @@ export default function App() {
     }
   }, []);
 
+  const refreshPending = useCallback(async () => {
+    try {
+      const items = await call("PendingInteractions");
+      setPendingItems(Array.isArray(items) ? items : []);
+    } catch {
+      /* best-effort across running servers */
+    }
+  }, []);
+
   /* ------------------------------ runtime loading --------------------------- */
 
   const runtimeReqRef = useRef<Record<string, number>>({});
@@ -355,9 +368,13 @@ export default function App() {
         }));
       }
       try {
-        const [history, state] = await Promise.all([call("History", dir, sessionId), call("SessionState", dir, sessionId)]);
+        const [history, state, goal] = await Promise.all([
+          call("History", dir, sessionId),
+          call("SessionState", dir, sessionId),
+          call("GoalStatus", dir, sessionId).catch(() => null),
+        ]);
         if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) return;
-        const fresh = runtimeFromSnapshot(dir, sessionId, history, state, opts?.optimistic || null);
+        const fresh = runtimeFromSnapshot(dir, sessionId, history, state, opts?.optimistic || null, goal);
         const existing = runtimesRef.current[key];
         if (existing?.plan?.length) fresh.plan = existing.plan;
         fresh.connection = existing?.connection === "connected" ? "reconnecting" : "connecting";
@@ -963,9 +980,267 @@ export default function App() {
     [createAndSend],
   );
 
+  const refreshGoal = useCallback(
+    async (dir: string, sid: string, key: string) => {
+      try {
+        const goal = await call("GoalStatus", dir, sid);
+        updateRuntimes((p) => {
+          const cur = p[key];
+          if (!cur) return p;
+          const running = isGoalRunning(goal);
+          return {
+            ...p,
+            [key]: {
+              ...cur,
+              goal: goal || null,
+              busy: running ? true : cur.activeTurnId ? cur.busy : false,
+              stopping: running ? cur.stopping : false,
+              interrupted: cur.interrupted || goal?.status === "interrupted",
+            },
+          };
+        });
+        return goal;
+      } catch {
+        return null;
+      }
+    },
+    [updateRuntimes],
+  );
+
+  const startGoalExisting = useCallback(
+    async (tab: OpenTab, req: GoalRequest): Promise<boolean> => {
+      const dir = tab.directory;
+      const id = tab.sessionId;
+      const key = tab.key;
+      const goalText = req.goal.trim();
+      if (!goalText) {
+        toastError("请输入要达成的目标");
+        return false;
+      }
+      updateRuntimes((p) => {
+        const cur = p[key];
+        if (!cur) return p;
+        return {
+          ...p,
+          [key]: {
+            ...cur,
+            busy: true,
+            stopping: false,
+            segments: [],
+            streamingUsage: null,
+            startedAt: Date.now(),
+            lastError: undefined,
+            interrupted: false,
+          },
+        };
+      });
+      try {
+        const res = await call("StartGoal", dir, id, {
+          goal: goalText,
+          verify: req.verify,
+          max_cycles: req.max_cycles,
+          max_cost_usd: req.max_cost_usd,
+        });
+        const cur = runtimesRef.current[key];
+        if (!cur || !cur.loaded) {
+          void loadRuntime(dir, id, key, { keepExisting: true });
+        } else if (cur.connection === "idle" || cur.connection === "error") {
+          void call("WatchSession", dir, id, cur.lastSeq).catch(() => {});
+        }
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          return { ...p, [key]: { ...c, activeTurnId: res?.run_id || c.activeTurnId } };
+        });
+        void refreshGoal(dir, id, key);
+        return true;
+      } catch (e) {
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          return { ...p, [key]: { ...c, busy: false, stopping: false, startedAt: undefined } };
+        });
+        toastError(describeError(e));
+        return false;
+      }
+    },
+    [loadRuntime, refreshGoal, updateRuntimes],
+  );
+
+  const createAndStartGoal = useCallback(
+    async (baseDir: string, req: GoalRequest, opts?: DraftConfig): Promise<boolean> => {
+      const goalText = req.goal.trim();
+      if (!goalText) {
+        toastError("请输入要达成的目标");
+        return false;
+      }
+      const draftTab = tabsRef.current.find((t) => t.draft && t.key === activeKeyRef.current && sameDir(t.directory, baseDir));
+      let dir = baseDir;
+      if (opts?.env === "worktree") {
+        try {
+          const folder = await call("NewWorktreeWithBase", baseDir, deriveTitle(goalText), opts.baseBranch || "");
+          dir = folder.directory;
+          await fetchWorkspaces();
+        } catch (e) {
+          toastError(e, "无法创建工作树");
+          return false;
+        }
+      }
+      let session: Session;
+      try {
+        session = await call("Create", dir, deriveTitle(goalText));
+      } catch (e) {
+        toastError(describeError(e));
+        return false;
+      }
+      try {
+        await call("StartGoal", dir, session.id, {
+          goal: goalText,
+          verify: req.verify,
+          max_cycles: req.max_cycles,
+          max_cost_usd: req.max_cost_usd,
+          model: opts?.model || undefined,
+          mode: opts?.mode || undefined,
+          effort: opts?.effort || undefined,
+        });
+      } catch (e) {
+        toastError(describeError(e));
+        await call("Delete", dir, session.id).catch(() => {});
+        void fetchSessions(dir, { silent: true });
+        return false;
+      }
+      const oldKey = draftTab?.key || "";
+      const newTab: OpenTab = {
+        key: session.id,
+        directory: dir,
+        sessionId: session.id,
+        draft: false,
+        meta: session,
+        title: session.title,
+        lastActivatedAt: nextTabTime(),
+      };
+      if (draftTab) {
+        commitTabsWithLimit(
+          tabsRef.current.map((t) => (t.key === draftTab.key ? newTab : t)),
+          newTab.key,
+        );
+      } else {
+        commitTabsWithLimit([...tabsRef.current.filter((t) => t.key !== newTab.key), newTab], newTab.key);
+      }
+      if (oldKey) {
+        setDraftConfigs((prev) => {
+          if (!(oldKey in prev)) return prev;
+          const n = { ...prev };
+          delete n[oldKey];
+          return n;
+        });
+        updateRuntimes((p) => {
+          if (!(oldKey in p)) return p;
+          const n = { ...p };
+          delete n[oldKey];
+          return n;
+        });
+      }
+      setActiveKey(session.id);
+      if (!sameDir(dir, activeDirRef.current)) setActiveDir(dir);
+      const init: RuntimeState = {
+        ...emptyRuntime(dir, session.id),
+        loading: false,
+        loaded: true,
+        busy: true,
+        connection: "connecting",
+        startedAt: Date.now(),
+        model: opts?.model ? { provider: opts.model.provider, model: opts.model.id } : null,
+        mode: opts?.mode || "",
+        thinkingLevel: opts?.effort || "",
+      };
+      updateRuntimes((p) => ({ ...p, [session.id]: init }));
+      setSessionsByDir((prev) => ({ ...prev, [dir]: [session, ...(prev[dir] || []).filter((s) => s.id !== session.id)] }));
+      void fetchSessions(dir, { silent: true });
+      await loadRuntime(dir, session.id, session.id, { keepExisting: true });
+      return true;
+    },
+    [commitTabsWithLimit, fetchSessions, fetchWorkspaces, loadRuntime, nextTabTime, setActiveDir, setActiveKey, updateRuntimes],
+  );
+
+  const handleStartGoal = useCallback(
+    async (tabKey: string, req: GoalRequest): Promise<boolean> => {
+      const tab = tabsRef.current.find((t) => t.key === tabKey);
+      if (!tab) return false;
+      if (tab.draft || !tab.sessionId) {
+        const cfg = draftConfigsRef.current[tabKey] || {};
+        return createAndStartGoal(tab.directory, req, {
+          model: cfg.model,
+          mode: cfg.mode,
+          effort: cfg.effort,
+          env: cfg.env,
+          baseBranch: cfg.baseBranch,
+        });
+      }
+      return startGoalExisting(tab, req);
+    },
+    [createAndStartGoal, startGoalExisting],
+  );
+
+  const handleWelcomeStartGoal = useCallback(
+    async (req: GoalRequest): Promise<boolean> => {
+      const dir = activeDirRef.current;
+      if (!dir) return false;
+      const cfgKey = `welcome:${dir}`;
+      const cfg = draftConfigsRef.current[cfgKey] || {};
+      const ok = await createAndStartGoal(dir, req, {
+        model: cfg.model,
+        mode: cfg.mode,
+        effort: cfg.effort,
+        env: cfg.env,
+        baseBranch: cfg.baseBranch,
+      });
+      if (ok) {
+        setDraftConfigs((p) => {
+          if (!(cfgKey in p)) return p;
+          const n = { ...p };
+          delete n[cfgKey];
+          return n;
+        });
+      }
+      return ok;
+    },
+    [createAndStartGoal],
+  );
+
+  const handleStopGoal = useCallback(() => {
+    const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
+    if (!tab?.sessionId) return;
+    const key = tab.key;
+    updateRuntimes((p) => {
+      const c = p[key];
+      if (!c) return p;
+      return { ...p, [key]: { ...c, stopping: true } };
+    });
+    call("StopGoal", tab.directory, tab.sessionId)
+      .then((stopped) => {
+        if (!stopped) {
+          return call("Cancel", tab.directory, tab.sessionId);
+        }
+        void refreshGoal(tab.directory, tab.sessionId, key);
+      })
+      .catch((e) => {
+        updateRuntimes((p) => {
+          const c = p[key];
+          if (!c) return p;
+          return { ...p, [key]: { ...c, stopping: false } };
+        });
+        toastError(e);
+      });
+  }, [refreshGoal, updateRuntimes]);
+
   const handleStop = useCallback(() => {
     const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
     if (!tab?.sessionId) return;
+    if (isGoalRunning(runtimesRef.current[tab.key]?.goal)) {
+      handleStopGoal();
+      return;
+    }
     const key = tab.key;
     updateRuntimes((p) => {
       const c = p[key];
@@ -981,7 +1256,7 @@ export default function App() {
         });
         toastError(e);
       });
-  }, [updateRuntimes]);
+  }, [handleStopGoal, updateRuntimes]);
   stoppingRef.current = handleStop;
 
   /* --------------------------- selections & actions ------------------------- */
@@ -1186,8 +1461,33 @@ export default function App() {
         if (!c) return p;
         return { ...p, [tab.key]: { ...c, approvals: c.approvals.filter((a) => a.approvalId !== approvalId) } };
       });
+      setPendingItems((prev) => prev.filter((item) => item.id !== approvalId));
+      void refreshPending();
     },
-    [activeTabForConfig, updateRuntimes],
+    [activeTabForConfig, refreshPending, updateRuntimes],
+  );
+
+  const approvePendingItem = useCallback(
+    async (item: PendingInteraction, approved: boolean) => {
+      const dir = item.directory || item.workspace || "";
+      const sid = item.parent_session_id || item.session_id;
+      if (!dir || !sid) return;
+      await call("AnswerApproval", dir, sid, item.id, approved, false);
+      setPendingItems((prev) => prev.filter((p) => p.id !== item.id));
+      updateRuntimes((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [k, rt] of Object.entries(prev)) {
+          if (rt.approvals.some((a) => a.approvalId === item.id)) {
+            next[k] = { ...rt, approvals: rt.approvals.filter((a) => a.approvalId !== item.id) };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      void refreshPending();
+    },
+    [refreshPending, updateRuntimes],
   );
 
   const respondAsk = useCallback(
@@ -1200,8 +1500,10 @@ export default function App() {
         if (!c) return p;
         return { ...p, [tab.key]: { ...c, asks: c.asks.filter((a) => a.askId !== askId) } };
       });
+      setPendingItems((prev) => prev.filter((item) => item.id !== askId));
+      void refreshPending();
     },
-    [activeTabForConfig, updateRuntimes],
+    [activeTabForConfig, refreshPending, updateRuntimes],
   );
 
   const withdrawQueue = useCallback(
@@ -1334,10 +1636,14 @@ export default function App() {
       if (wev.kind === "resync") {
         const seq = (runtimeReqRef.current[key] || 0) + 1;
         runtimeReqRef.current[key] = seq;
-        Promise.all([call("History", dir, sid), call("SessionState", dir, sid)])
-          .then(([history, state]) => {
+        Promise.all([
+          call("History", dir, sid),
+          call("SessionState", dir, sid),
+          call("GoalStatus", dir, sid).catch(() => null),
+        ])
+          .then(([history, state, goal]) => {
             if (runtimeReqRef.current[key] !== seq || !tabsRef.current.some((t) => t.key === key)) return;
-            const fresh = runtimeFromSnapshot(dir, sid, history, state, null);
+            const fresh = runtimeFromSnapshot(dir, sid, history, state, null, goal);
             fresh.plan = runtimesRef.current[key]?.plan || [];
             fresh.connection = "connected";
             updateRuntimes((p) => ({ ...p, [key]: fresh }));
@@ -1367,17 +1673,49 @@ export default function App() {
         });
         void fetchSessions(dir, { silent: true });
       } else if (ev.type === "approval_required" || ev.type === "ask_required") {
+        void refreshPending();
         if (!isActive) {
           setStatusByKey((prev) => ({ ...prev, [sKey(dir, sid)]: "attention" }));
           const title = sessionsByDirRef.current[dir]?.find((s) => s.id === sid)?.title || "会话";
+          const agentTag = ev.payload?.agent_profile ? `（子代理 ${String(ev.payload.agent_profile)}）` : "";
           const body =
             ev.type === "approval_required"
-              ? `需要审批：${String(ev.payload?.tool_name || "工具")}`
+              ? `需要审批${agentTag}：${String(ev.payload?.tool_name || "工具")}`
               : String(ev.payload?.question || "智能体有问题需要确认");
           void call("Notify", title, body, dir, sid).catch(() => {});
         }
+      } else if (ev.type === "approval_resolved" || ev.type === "ask_resolved") {
+        void refreshPending();
+      } else if (ev.type === "notice" && (ev.payload?.kind === "goal" || ev.payload?.kind === "goal_finished")) {
+        void refreshGoal(dir, sid, key).then((goal) => {
+          if (ev.payload?.kind !== "goal_finished") return;
+          void call("History", dir, sid)
+            .then((history) => {
+              updateRuntimes((p) => {
+                const rt = p[key];
+                if (!rt) return p;
+                return { ...p, [key]: { ...rt, messages: history.messages || rt.messages, lastSeq: history.lastSeq, busy: false, stopping: false } };
+              });
+            })
+            .catch(() => {});
+          void fetchSessions(dir, { silent: true });
+          void fetchWorkspaces();
+          if (!isActive) {
+            const success = Boolean(ev.payload?.success || goal?.status === "completed");
+            const kind: SessionStatusKind = success ? "done" : "attention";
+            setStatusByKey((prev) => ({ ...prev, [sKey(dir, sid)]: kind }));
+            const title = sessionsByDirRef.current[dir]?.find((s) => s.id === sid)?.title || "目标任务";
+            const statusText = goalStatusMeta(goal?.status || String(ev.payload?.status || "")).label;
+            const body = goal?.last_error ? `${statusText}：${goal.last_error}` : `目标${statusText}`;
+            void call("Notify", title, body, dir, sid).catch(() => {});
+          }
+        });
       } else if (ev.type === "done") {
-        void finalizeTurn(dir, sid, key, ev, isActive);
+        const goalActive = isGoalRunning(runtimesRef.current[key]?.goal);
+        if (goalActive) {
+          void refreshGoal(dir, sid, key);
+        }
+        void finalizeTurn(dir, sid, key, ev, isActive || goalActive);
       }
     });
 
@@ -1411,11 +1749,25 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Badge count for background task completions/questions.
+  // Poll global pending approvals/asks across running workspaces (catches evicted tabs & background subagents).
   useEffect(() => {
-    const count = Object.values(statusByKey).filter((k) => k === "attention" || k === "done").length;
+    if (workspaces.length === 0) {
+      setPendingItems([]);
+      return;
+    }
+    void refreshPending();
+    const timer = window.setInterval(() => {
+      void refreshPending();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [workspaces.length, refreshPending]);
+
+  // Badge count for background task completions/questions & global pending interactions.
+  useEffect(() => {
+    const statusCount = Object.values(statusByKey).filter((k) => k === "attention" || k === "done").length;
+    const count = Math.max(statusCount, pendingItems.length);
     void call("Badge", count).catch(() => {});
-  }, [statusByKey]);
+  }, [statusByKey, pendingItems.length]);
 
   /* --------------------------------- startup -------------------------------- */
 
@@ -1563,13 +1915,15 @@ export default function App() {
 
   const runtimeAvailable = moteState ? Boolean(moteState.available) && !moteState.serverError : null;
   const runtimeError = moteState?.serverError || moteState?.error || "";
+  const goalSupported = supportsGoalCapability(moteState?.capabilities);
 
   const topTabs = useMemo(
     () =>
       tabs.map((t) => {
         const sess = t.sessionId ? (sessionsByDir[t.directory] || []).find((s) => s.id === t.sessionId) || t.meta : null;
         const st = t.sessionId
-          ? statusByKey[sKey(t.directory, t.sessionId)] || (runtimes[t.key]?.busy ? "running" : null)
+          ? statusByKey[sKey(t.directory, t.sessionId)] ||
+            (runtimes[t.key]?.busy || isGoalRunning(runtimes[t.key]?.goal) ? "running" : null)
           : statusByKey[sKey(t.directory, "draft:" + t.key)] || null;
         const folder = workspaces.find((w) => sameDir(w.directory, t.directory));
         return {
@@ -1587,7 +1941,9 @@ export default function App() {
     const out: Record<string, SessionStatusKind> = {};
     for (const [k, v] of Object.entries(statusByKey)) out[k] = v;
     const tab = activeTab;
-    if (tab?.sessionId && runtimes[tab.key]?.busy) out[sKey(tab.directory, tab.sessionId)] = "running";
+    if (tab?.sessionId && (runtimes[tab.key]?.busy || isGoalRunning(runtimes[tab.key]?.goal))) {
+      out[sKey(tab.directory, tab.sessionId)] = "running";
+    }
     return out;
   }, [statusByKey, activeTab, runtimes]);
 
@@ -1685,7 +2041,8 @@ export default function App() {
       if (!mod) {
         if (e.key === "Escape" && !settingsOpen && !worktreeOpen) {
           const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
-          if (tab && runtimesRef.current[tab.key]?.busy) {
+          const rt = tab ? runtimesRef.current[tab.key] : null;
+          if (tab && (rt?.busy || isGoalRunning(rt?.goal))) {
             e.preventDefault();
             stoppingRef.current();
           }
@@ -1860,6 +2217,9 @@ export default function App() {
           terminalOpen={terminalOpen}
           onToggleTerminal={() => setTerminalOpen((v) => !v)}
           onOpenPalette={() => setPaletteOpen(true)}
+          pendingItems={pendingItems}
+          onNavigatePending={(dir, sid) => openSession(dir, sid)}
+          onApprovePending={approvePendingItem}
           isMac={isMac}
         />
 
@@ -1911,8 +2271,11 @@ export default function App() {
                   workspaceStatus={activeStatus}
                   runtimeAvailable={runtimeAvailable}
                   runtimeError={runtimeError}
+                  goalSupported={goalSupported}
                   onSend={(req) => handleSend(activeTab.key, req)}
+                  onStartGoal={(req) => handleStartGoal(activeTab.key, req)}
                   onStop={handleStop}
+                  onStopGoal={handleStopGoal}
                   onSelectModel={selectModel}
                   onSelectEffort={selectEffort}
                   onSelectMode={selectMode}
@@ -1969,7 +2332,9 @@ export default function App() {
                           autoFocus
                           prefill={welcomePrefill}
                           prefillNonce={welcomePrefillNonce}
+                          goalSupported={goalSupported}
                           onSend={(req) => handleWelcomeSend(req)}
+                          onStartGoal={(req) => handleWelcomeStartGoal(req)}
                           onStop={() => {}}
                           onSelectModel={selectModel}
                           onSelectEffort={selectEffort}
@@ -2023,9 +2388,11 @@ export default function App() {
               dir={activeDir}
               session={activeSession}
               sessionState={syntheticState}
+              goal={activeRuntime?.goal || null}
+              stopping={Boolean(activeRuntime?.stopping)}
               messages={activeRuntime?.messages || []}
               plan={activeRuntime?.plan || []}
-              busy={Boolean(activeRuntime?.busy)}
+              busy={Boolean(activeRuntime?.busy || isGoalRunning(activeRuntime?.goal))}
               tab={rightTab}
               onTabChange={(tab) => setRightTab(tab)}
               onClose={() => setRightOpen(false)}
@@ -2034,6 +2401,8 @@ export default function App() {
               onInjectText={injectComposer}
               onPlanChange={updateActivePlan}
               onApprovePlan={approvePlan}
+              onStopGoal={handleStopGoal}
+              onResumeGoal={activeTab ? (req) => void handleStartGoal(activeTab.key, req) : undefined}
             />
           )}
         </div>
