@@ -67,8 +67,8 @@ python3 desktop-eval/run.py
 | 目标 | 在仓库根目录执行 | 输出 |
 | --- | --- | --- |
 | macOS 本机架构 | `./scripts/build-macos.sh` | 应用和 DMG |
-| Windows x64 | `./scripts/build-windows-amd64.sh` | 便携目录和 NSIS 安装包 |
+| Windows x64 | `./scripts/build-windows-amd64.sh` | 免安装便携目录（`dist/windows-amd64/`） |
 
-两个脚本都会重新构建前端和相邻工作树中的 Mote，也可用 `MOTE_BIN` 指定目标平台的内核。安装包和 DMG 的版本号始终取自内置 Mote 内核的 `VERSION`（构建时通过 `mygo build -version` 传入），会随内核版本变化；`mygo.json` 的 `version` 只在绕过脚本直接运行 `go tool mygo build` 时作为后备。跨平台构建 Windows 安装包需要 `makensis`。缺少该工具或设置 `MOTE_SKIP_INSTALLER=1` 时只生成便携目录。
+两个脚本都会重新构建前端和相邻工作树中的 Mote，也可用 `MOTE_BIN` 指定目标平台的内核。应用与 DMG 的版本号始终取自内置 Mote 内核的 `VERSION`（构建时通过 `mygo build -version` 传入），会随内核版本变化；`mygo.json` 的 `version` 只在绕过脚本直接运行 `go tool mygo build` 时作为后备。Windows 构建默认跳过 NSIS 安装程序，仅输出免安装便携目录（使用时保留整个目录）。
 
 构建完成后，从仓库根目录运行 `shasum -a 256 -c dist/SHA256SUMS` 校验安装包。

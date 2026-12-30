@@ -20,20 +20,7 @@ fi
 (cd webapp && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)
 rm -rf dist/windows-amd64
 
-# Build the NSIS installer when makensis is available (on Windows mygo fetches
-# NSIS itself); otherwise produce the portable folder only.
-need_skip=0
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) ;;
-  *)
-    if ! command -v makensis >/dev/null 2>&1; then need_skip=1; fi
-    ;;
-esac
-if [ "${MOTE_SKIP_INSTALLER:-}" = "1" ]; then need_skip=1; fi
-if [ "$need_skip" = "1" ]; then
-  echo "NSIS (makensis) not available or MOTE_SKIP_INSTALLER=1 — building portable exe only." >&2
-  go tool mygo build -platform windows/amd64 -version "$mote_version" -skip-installer "$@"
-else
-  go tool mygo build -platform windows/amd64 -version "$mote_version" "$@"
-fi
+# Always build the portable (install-free) Windows directory by default; skip
+# the NSIS setup.exe installer.
+go tool mygo build -platform windows/amd64 -version "$mote_version" -skip-installer "$@"
 sh scripts/checksums.sh
