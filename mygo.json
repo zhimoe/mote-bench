@@ -2,7 +2,7 @@
   "name": "MoteBench",
   "slug": "mote-bench",
   "identifier": "dev.zhimoe.mote-bench",
-  "version": "2.4.4",
+  "version": "2.5.0",
   "icon": "brand/public/icons/mote-app.png",
   "out": "dist",
   "resources": [

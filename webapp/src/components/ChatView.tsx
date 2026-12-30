@@ -285,12 +285,14 @@ function UserMessage({
 
 interface SavedMemoryPill {
   id: string;
+  scope: "project" | "user";
   text: string;
   importance: number;
   category: string;
 }
 
-const SAVED_MEMORY_RE = /^Saved personal memory\s+(\S+)\s+\[(high|medium|low)\]\[([a-z]+)\]:\s*(.+)$/i;
+const SAVED_MEMORY_RE =
+  /^Saved (project|personal) memory\s+(\S+)\s+(?:\[(project|user)\])?\[(high|medium|low)\]\[([a-z]+)\]:\s*(.+)$/i;
 
 function extractSavedMemories(items: TurnDisplayItem[]): SavedMemoryPill[] {
   const map = new Map<string, SavedMemoryPill>();
@@ -301,14 +303,16 @@ function extractSavedMemories(items: TurnDisplayItem[]): SavedMemoryPill[] {
     const output = (t.content || "").trim();
     const m = SAVED_MEMORY_RE.exec(output);
     if (!m) continue;
-    const [, id, impStr, category, text] = m;
+    const [, kindWord, id, scopeTag, impStr, category, text] = m;
+    const scope: "project" | "user" =
+      (scopeTag || "").toLowerCase() === "project" || kindWord.toLowerCase() === "project" ? "project" : "user";
     const importance = impStr.toLowerCase() === "high" ? 3 : impStr.toLowerCase() === "low" ? 1 : 2;
-    map.set(id, { id, text: text.trim(), importance, category: category.toLowerCase() });
+    map.set(id, { id, scope, text: text.trim(), importance, category: category.toLowerCase() });
   }
   return Array.from(map.values());
 }
 
-function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
+function MemoryFeedbackStrip({ dir, memories }: { dir: string; memories: SavedMemoryPill[] }) {
   const [entries, setEntries] = useState<Record<string, { text: string; forgotten?: boolean }>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -326,17 +330,22 @@ function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
     if (!nextText || busyId) return;
     setBusyId(mem.id);
     try {
-      await call("SaveMemory", {
+      const payload = {
         id: mem.id,
         text: nextText,
         category: mem.category,
         importance: mem.importance,
         enabled: true,
         source: "agent",
-      });
+      };
+      if (mem.scope === "project" && dir) {
+        await call("SaveProjectMemory", dir, payload);
+      } else {
+        await call("SaveMemory", payload);
+      }
       setEntries((prev) => ({ ...prev, [mem.id]: { text: nextText, forgotten: false } }));
       setEditingId(null);
-      toast("已更新个人记忆", "success", 1800);
+      toast(mem.scope === "project" ? "已更新项目记忆" : "已更新个人记忆", "success", 1800);
     } catch (e) {
       toastError(e, "无法更新记忆");
     } finally {
@@ -348,7 +357,11 @@ function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
     if (busyId) return;
     setBusyId(mem.id);
     try {
-      await call("DeleteMemory", mem.id);
+      if (mem.scope === "project" && dir) {
+        await call("DeleteProjectMemory", dir, mem.id);
+      } else {
+        await call("DeleteMemory", mem.id);
+      }
       setEntries((prev) => ({ ...prev, [mem.id]: { text: prev[mem.id]?.text ?? mem.text, forgotten: true } }));
       if (editingId === mem.id) setEditingId(null);
       toast("已忘记该条记忆", "info", 1800);
@@ -402,7 +415,9 @@ function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
               </div>
             ) : (
               <>
-                <span className="mem-feedback-label">{forgotten ? "已忘记：" : "已记住："}</span>
+                <span className="mem-feedback-label">
+                  {forgotten ? "已忘记：" : mem.scope === "project" ? "已记住（项目）：" : "已记住（全局）："}
+                </span>
                 <span className="mem-feedback-text" title={currentText}>
                   {currentText}
                 </span>
@@ -436,6 +451,7 @@ function MemoryFeedbackStrip({ memories }: { memories: SavedMemoryPill[] }) {
 }
 
 function AssistantTurn({
+  dir,
   items,
   live,
   busy,
@@ -443,6 +459,7 @@ function AssistantTurn({
   onCopy,
   onFork,
 }: {
+  dir: string;
   items: TurnDisplayItem[];
   live?: boolean;
   busy?: boolean;
@@ -497,7 +514,7 @@ function AssistantTurn({
             return null;
           })}
         </div>
-        {savedMemories.length > 0 && <MemoryFeedbackStrip memories={savedMemories} />}
+        {savedMemories.length > 0 && <MemoryFeedbackStrip dir={dir} memories={savedMemories} />}
         {(!live || !busy) && (
           <div className="assistant-actions">
             <button type="button" className="assistant-action-btn" onClick={onCopy}>
@@ -982,6 +999,7 @@ export function ChatView(props: ChatViewProps) {
               return (
                 <AssistantTurn
                   key={entry.id}
+                  dir={dir}
                   items={entry.items}
                   onCopy={() => handleCopy(textParts.join("\n\n"))}
                   onFork={entry.messageId ? () => void handleFork(entry.messageId!) : undefined}

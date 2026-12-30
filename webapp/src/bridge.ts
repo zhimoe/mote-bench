@@ -188,6 +188,9 @@ export interface DesktopApi {
   Memories(): Promise<T.Memory[]>;
   SaveMemory(mem: T.Memory): Promise<T.Memory>;
   DeleteMemory(id: string): Promise<void>;
+  ProjectMemories(dir: string): Promise<T.Memory[]>;
+  SaveProjectMemory(dir: string, mem: T.Memory): Promise<T.Memory>;
+  DeleteProjectMemory(dir: string, id: string): Promise<void>;
   SaveTextFile(defaultName: string, content: string): Promise<string>;
 
   // files, git, terminal, schedules, checkpoints, browser, audit

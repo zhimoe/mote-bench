@@ -1008,10 +1008,139 @@ func sortMemories(list []Memory) {
 	})
 }
 
+var secretMemoryPattern = regexp.MustCompile(`(?i)(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|bearer\s+[a-z0-9._-]{16,}|(?:password|passwd|pwd|api[_-]?key|secret|token|cookie|otp)\s*[:=]\s*\S+|(?:密码|口令|验证码|秘钥|密钥)\s*[：:=]\s*\S+)`)
+
 func memoriesPath() string { return filepath.Join(moteconfig.ConfigDir(), "memories.json") }
 
-func (d *Desktop) readMemories() ([]Memory, error) {
-	raw, err := os.ReadFile(memoriesPath())
+func resolveProjectMemoryRoot(workspace string) string {
+	ws := strings.TrimSpace(workspace)
+	if ws == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(ws)
+	if err != nil {
+		abs = filepath.Clean(ws)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	abs = filepath.Clean(abs)
+	for dir := abs; ; {
+		gitPath := filepath.Join(dir, ".git")
+		if info, err := os.Stat(gitPath); err == nil {
+			if info.IsDir() {
+				return dir
+			}
+			if mainRoot := resolveWorktreeMainRoot(dir, gitPath); mainRoot != "" {
+				return mainRoot
+			}
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return abs
+}
+
+func resolveWorktreeMainRoot(worktreeDir, dotGitFile string) string {
+	info, err := os.Stat(dotGitFile)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return ""
+	}
+	raw, err := os.ReadFile(dotGitFile)
+	if err != nil {
+		return ""
+	}
+	var gitDir string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:"); ok {
+			gitDir = strings.TrimSpace(rest)
+			break
+		}
+	}
+	if gitDir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(worktreeDir, gitDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+	if resolved, err := filepath.EvalSymlinks(gitDir); err == nil {
+		gitDir = resolved
+	}
+	if rawCommon, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+		if relCommon := strings.TrimSpace(string(rawCommon)); relCommon != "" {
+			commonDir := relCommon
+			if !filepath.IsAbs(commonDir) {
+				commonDir = filepath.Join(gitDir, commonDir)
+			}
+			commonDir = filepath.Clean(commonDir)
+			if resolved, err := filepath.EvalSymlinks(commonDir); err == nil {
+				commonDir = resolved
+			}
+			if filepath.Base(commonDir) == ".git" {
+				return filepath.Clean(filepath.Dir(commonDir))
+			}
+		}
+	}
+	worktreesDir := filepath.Dir(gitDir)
+	dotGitDir := filepath.Dir(worktreesDir)
+	if filepath.Base(worktreesDir) == "worktrees" && filepath.Base(dotGitDir) == ".git" {
+		return filepath.Clean(filepath.Dir(dotGitDir))
+	}
+	return ""
+}
+
+func projectMemorySlug(base string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range base {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_':
+			b.WriteRune(r)
+			lastDash = false
+		case (r == '-' || r == '.') && b.Len() > 0 && !lastDash:
+			b.WriteByte('-')
+			lastDash = true
+		default:
+			if b.Len() > 0 && !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+		if b.Len() >= 32 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "-.")
+	if slug == "" {
+		return "project"
+	}
+	return slug
+}
+
+func projectMemoriesPath(workspace string) string {
+	root := resolveProjectMemoryRoot(workspace)
+	if root == "" {
+		return ""
+	}
+	hashInput := filepath.ToSlash(root)
+	if runtime.GOOS == "windows" {
+		hashInput = strings.ToLower(hashInput)
+	}
+	sum := sha256.Sum256([]byte(hashInput))
+	key := fmt.Sprintf("%s-%x", projectMemorySlug(filepath.Base(root)), sum[:8])
+	return filepath.Join(moteconfig.ConfigDir(), "projects", key, "memories.json")
+}
+
+func readMemoriesAt(path string) ([]Memory, error) {
+	if path == "" {
+		return []Memory{}, nil
+	}
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Memory{}, nil
 	}
@@ -1031,7 +1160,7 @@ func (d *Desktop) readMemories() ([]Memory, error) {
 	return list, nil
 }
 
-func (d *Desktop) writeMemories(list []Memory) error {
+func writeMemoriesAt(path string, list []Memory) error {
 	if list == nil {
 		list = []Memory{}
 	}
@@ -1040,7 +1169,15 @@ func (d *Desktop) writeMemories(list []Memory) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeFileAtomic(memoriesPath(), data, 0o600)
+	return writeFileAtomic(path, data, 0o600)
+}
+
+func (d *Desktop) readMemories() ([]Memory, error) {
+	return readMemoriesAt(memoriesPath())
+}
+
+func (d *Desktop) writeMemories(list []Memory) error {
+	return writeMemoriesAt(memoriesPath(), list)
 }
 
 func renderMemoriesBlock(mems []Memory) string {
@@ -1112,6 +1249,9 @@ func (d *Desktop) SaveMemory(mem Memory) (Memory, error) {
 	mem.Text = strings.TrimSpace(mem.Text)
 	if mem.Text == "" {
 		return Memory{}, errors.New("memory text is empty")
+	}
+	if secretMemoryPattern.MatchString(mem.Text) {
+		return Memory{}, errors.New("refused to save secret/credential-like content in memory")
 	}
 	mem.Category = normalizeMemoryCategory(mem.Category, mem.Text)
 	if mem.Importance <= 0 {
@@ -1190,6 +1330,121 @@ func (d *Desktop) DeleteMemory(id string) error {
 		return err
 	}
 	d.record("", "", "memory.delete", id, nil)
+	d.reloadActiveServers(context.Background())
+	return nil
+}
+
+// ProjectMemories lists project-isolated memories for dir's canonical Git/project root.
+func (d *Desktop) ProjectMemories(dir string) ([]Memory, error) {
+	path := projectMemoriesPath(dir)
+	if path == "" {
+		return []Memory{}, nil
+	}
+	d.memMu.Lock()
+	list, err := readMemoriesAt(path)
+	d.memMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].Category = normalizeMemoryCategory(list[i].Category, list[i].Text)
+		list[i].Importance = effectiveMemoryImportance(list[i].Importance)
+	}
+	sortMemories(list)
+	return list, nil
+}
+
+// SaveProjectMemory creates or updates a project-isolated memory entry for dir.
+func (d *Desktop) SaveProjectMemory(dir string, mem Memory) (Memory, error) {
+	path := projectMemoriesPath(dir)
+	if path == "" {
+		return Memory{}, errors.New("project memory requires an active workspace")
+	}
+	mem.Text = strings.TrimSpace(mem.Text)
+	if mem.Text == "" {
+		return Memory{}, errors.New("memory text is empty")
+	}
+	if len([]rune(mem.Text)) > 500 {
+		return Memory{}, errors.New("memory text is too long (max 500 characters)")
+	}
+	if secretMemoryPattern.MatchString(mem.Text) {
+		return Memory{}, errors.New("refused to save secret/credential-like content in memory")
+	}
+	mem.Category = normalizeMemoryCategory(mem.Category, mem.Text)
+	if mem.Importance <= 0 {
+		if mem.Category == "url" {
+			mem.Importance = 3
+		} else {
+			mem.Importance = 2
+		}
+	}
+	mem.Importance = effectiveMemoryImportance(mem.Importance)
+	d.memMu.Lock()
+	defer d.memMu.Unlock()
+	list, err := readMemoriesAt(path)
+	if err != nil {
+		return Memory{}, err
+	}
+	now := time.Now().UnixMilli()
+	if mem.ID == "" {
+		mem.ID = "mem-" + uuid.New().String()
+		mem.CreatedAt = now
+	}
+	mem.UpdatedAt = now
+	found := false
+	for i := range list {
+		if list[i].ID == mem.ID {
+			if list[i].CreatedAt != 0 {
+				mem.CreatedAt = list[i].CreatedAt
+			}
+			if strings.TrimSpace(mem.Source) == "" {
+				mem.Source = cmp.Or(list[i].Source, "user")
+			}
+			list[i] = mem
+			found = true
+			break
+		}
+	}
+	if !found {
+		if strings.TrimSpace(mem.Source) == "" {
+			mem.Source = "user"
+		}
+		list = append(list, mem)
+	}
+	sortMemories(list)
+	if err := writeMemoriesAt(path, list); err != nil {
+		return Memory{}, err
+	}
+	d.record(dir, "", "memory.project.save", mem.ID, nil)
+	d.reloadActiveServers(context.Background())
+	return mem, nil
+}
+
+// DeleteProjectMemory removes a project-isolated memory entry for dir by ID.
+func (d *Desktop) DeleteProjectMemory(dir, id string) error {
+	path := projectMemoriesPath(dir)
+	if path == "" {
+		return errors.New("project memory requires an active workspace")
+	}
+	d.memMu.Lock()
+	defer d.memMu.Unlock()
+	list, err := readMemoriesAt(path)
+	if err != nil {
+		return err
+	}
+	next := make([]Memory, 0, len(list))
+	for _, m := range list {
+		if m.ID != id {
+			next = append(next, m)
+		}
+	}
+	if len(next) == len(list) {
+		return errors.New("project memory not found")
+	}
+	if err := writeMemoriesAt(path, next); err != nil {
+		return err
+	}
+	d.record(dir, "", "memory.project.delete", id, nil)
 	d.reloadActiveServers(context.Background())
 	return nil
 }

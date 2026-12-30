@@ -1,6 +1,6 @@
 # MoteBench 使用介绍
 
-本文适用于 MoteBench 2.4.2，安装包内置 Mote 2.4.2。
+本文适用于 MoteBench 2.5.0，安装包内置 Mote 2.5.0。
 
 ## 第一次使用
 
@@ -13,7 +13,7 @@
 
 ![工作台与输入框中的技能菜单](images/01-workbench.png)
 
-任务运行中，「插话」补充当前要求，「排队」安排下一轮。审批前先看命令、目标路径和变更内容。只想了解影响时，先选规划模式。
+任务运行中，「插话」补充当前要求，「排队」安排下一轮；需要长任务自动验证时，可在输入框开启「目标（Goal）」设定验收命令（如 `go test ./...`）、最大轮数与费用上限。顶栏右侧的「待处理收件箱」会跨所有运行中的工作区汇总待审批操作与待回答问题，支持直接批准或一键跳转到来源会话。审批前先看命令、目标路径和变更内容；只想了解影响时，先选规划模式。
 
 ## 附件与产物
 
@@ -29,11 +29,13 @@
 
 ![从 Git 变更面板发送改动块](images/03-changes-context.png)
 
-改动较大时，先在上下文面板保存检查点，或从最新提交创建独立 Worktree。恢复检查点会覆盖相关文件，先核对差异。恢复前应用会自动备份当前状态。
+改动较大时，先在上下文面板保存检查点，或从最新提交创建独立 Worktree。子代理在隔离 Worktree 中产生的改动可在右侧「子代理」面板查看基线提交、复制或导出统一补丁（跨重启仍可找回补丁）。恢复检查点会覆盖相关文件，先核对差异；恢复前应用会自动备份当前状态。
 
-## 项目规则与技能
+## 项目规则、记忆与技能
 
-信任项目后，可在「设置 → 规则」核对项目指令。加载顺序为 `MOTE.md`、`AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`，总预算 32 KB。
+信任项目后，可在「设置 → 规则」核对项目指令。根目录加载顺序为 `MOTE.md`、`AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`（总预算 32 KB）；此外内核还支持 `~/.config/mote/rules/*.md` 与受信任工作区 `.mote/rules/*.md`、`.agents/rules/*.md`、`.claude/rules/*.md`（支持 `paths:` / `globs:` 按路径匹配注入），以及 `.mote/hooks.json` 声明式生命周期命令钩子。
+
+在「设置 → 记忆」可分别管理**当前项目记忆**（按 Git 主仓根隔离保存在 `~/.config/mote/projects/<key>/memories.json`，同仓库不同 Worktree 共享且不污染工作区 Git）与**全局个人记忆**（`~/.config/mote/memories.json`，跨项目共享）。对话中自动记住的条目也可以直接在回复底部的记忆条上修改或忘记。
 
 在「设置 → 技能」导入 `~/.claude/skills` 中的技能。禁用会保留原文件。升级时应用会补充新增技能，并保留你对内置技能的编辑和删除。
 
@@ -51,7 +53,7 @@
 
 ## 权限与沙箱
 
-「自动」会对高风险操作请求审批。「规划」用于只读分析。「YOLO」跳过常规审批，仍受拒绝规则和受保护路径限制。
+「自动」会自动批准工作区读写与普通命令，对工作区外写入、敏感文件、凭据访问、破坏性命令以及消费不可信输出后的外发/执行操作请求审批（`.git` 元数据写入硬拒绝）。「规划」用于只读分析。「YOLO」开启完全宿主访问：默认绕过 OS 沙箱、透传宿主环境变量并放开工作区外及敏感路径，仅保留毁灭性系统抹除黑名单与你显式配置的拒绝 / 询问规则，请仅在完全受信任环境谨慎开启。
 
 Windows 原生版使用应用层权限和审批，没有系统级沙箱。升级用户请复查私网开关和每个工作区的信任状态，详见[旧配置迁移记录](pitfalls.md#工作区信任和私网权限)。
 
@@ -76,7 +78,7 @@ Windows 原生版使用应用层权限和审批，没有系统级沙箱。升级
 | 数据 | 位置 |
 | --- | --- |
 | MoteBench 应用数据（工作区、检查点、定时任务、日志） | macOS `~/Library/Application Support/MoteBench`，Windows `%APPDATA%\MoteBench` |
-| Mote 配置与凭据（与 CLI 共享） | `~/.config/mote`（`config.json` / `credentials.json` / `skills/`） |
+| Mote 配置、凭据与双层记忆（与 CLI 共享） | `~/.config/mote`（`config.json` / `credentials.json` / `memories.json` / `projects/` / `skills/`） |
 | Mote 会话数据与 Chrome 持久 Profile | 遵循 `MOTE_DATA_DIR`（默认 Profile 位于数据目录下的 `browser-profile/`） |
 
 可用 `MOTE_BENCH_DATA_DIR` 和 `MOTE_CONFIG_DIR` 分别覆盖应用数据目录和内核配置目录。分享诊断材料前请检查路径、截图和终端输出，切勿发送 `credentials.json`。

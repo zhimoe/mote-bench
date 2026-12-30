@@ -389,8 +389,13 @@ let workspaceRules: Record<string, string> = {
 
 let demoMemories: T.Memory[] = [
   { id: "mem-1", text: "回答使用简体中文；代码注释保持简洁。", enabled: true, createdAt: now - 1000 * 60 * 60 * 24, updatedAt: now - 1000 * 60 * 60 * 24 },
-  { id: "mem-2", text: "提交前运行 go test ./... 与 npm run build。", enabled: true, createdAt: now - 1000 * 60 * 60 * 5, updatedAt: now - 1000 * 60 * 60 * 5 },
 ];
+
+let demoProjectMemories: Record<string, T.Memory[]> = {
+  [DIR]: [
+    { id: "mem-proj-1", text: "提交前运行 pnpm test 与 pnpm typecheck。", category: "workflow", importance: 3, enabled: true, createdAt: now - 1000 * 60 * 60 * 5, updatedAt: now - 1000 * 60 * 60 * 5 },
+  ],
+};
 
 let customCommands: T.CustomCommandView[] = [
   { name: "review", description: "Review the current diff for bugs, risks, and missing tests", content: `---\nname: "review"\ndescription: "Review the current diff for bugs, risks, and missing tests"\n---\n\nReview the current uncommitted changes. Focus on correctness, edge cases, and missing tests. Report findings with file and line references; do not edit files.\n`, path: "~/.config/mote/commands/review.md", scope: "user", editable: true },
@@ -427,7 +432,7 @@ function b64(text: string): string {
 
 const handlers: Record<string, Handler> = {
   Platform: () => "darwin",
-  Version: () => "2.4.2",
+  Version: () => "2.5.0",
   SetNativeTheme: () => undefined,
   Language: () => "en",
   SetLanguage: () => {},
@@ -456,23 +461,23 @@ const handlers: Record<string, Handler> = {
   },
   NewWorktreeWithBase: (dir: string, name: string, _base: string) => handlers.NewWorktreeTask(dir, name),
   MoteStatus: () => ({
-    available: true, version: "2.4.2", source: "bundled", path: "/Applications/MoteBench.app/Contents/Resources/mote/bin/mote",
+    available: true, version: "2.5.0", source: "bundled", path: "/Applications/MoteBench.app/Contents/Resources/mote/bin/mote",
     runtimeDir: "/Users/demo/Library/Application Support/MoteBench/runtimes/mote",
-    bundledVersion: "2.4.2", archive: true, configDir: "~/.config/mote", configPath: "~/.config/mote/config.json",
+    bundledVersion: "2.5.0", archive: true, configDir: "~/.config/mote", configPath: "~/.config/mote/config.json",
     credentialsPath: "~/.config/mote/credentials.json", dataDir: "~/.local/share/mote", sessionDb: "~/.local/share/mote/mote.db",
     skillsDir: "~/.config/mote/skills", chrome: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", language: "en", platform: "darwin",
     activeWorkspaces: [DIR], serverRunning: true, securityKnobs: true,
-    capabilities: { protocol_version: 1, name: "mote", version: "2.4.2", workspace: DIR, trusted_workspace: true, provider: "deepseek", model: "deepseek-flash", thinking_level: "high", approval_mode: "auto", sandbox: { os: "darwin", backend: "seatbelt", available: true, mode: "workspace-write" }, features: ["streaming", "thinking", "approvals", "ask.structured", "plan", "steer", "followup", "queue", "compact", "fork", "rewind", "diff.session", "sessions.search", "sessions.export", "models.list", "usage", "images", "mcp", "skills", "plugins", "subagents", "files.artifacts"], limits: { max_images: 4, max_upload_bytes: 8388608, max_session_artifacts: 32, event_ring_size: 512 } },
+    capabilities: { protocol_version: 1, name: "mote", version: "2.5.0", workspace: DIR, trusted_workspace: true, provider: "deepseek", model: "deepseek-flash", thinking_level: "high", approval_mode: "auto", sandbox: { os: "darwin", backend: "seatbelt", available: true, mode: "workspace-write" }, features: ["streaming", "thinking", "approvals", "ask.structured", "plan", "steer", "followup", "queue", "compact", "fork", "rewind", "diff.session", "sessions.search", "sessions.export", "models.list", "usage", "images", "mcp", "skills", "plugins", "subagents", "files.artifacts"], limits: { max_images: 4, max_upload_bytes: 8388608, max_session_artifacts: 32, event_ring_size: 512 } },
     doctor: { workspace: DIR, trusted_workspace: true, provider: "deepseek", model: "deepseek-flash", api_key_configured: true, approval_mode: "auto", sandbox: { os: "darwin", backend: "seatbelt", available: true, mode: "workspace-write" }, browser_available: true, browser_path: "/usr/local/bin/agent-browser", files_enabled: true, active_tools: 24, deferred_tools: 9, skills_count: 4, plugins: [{ name: "guard", path: "~/.config/mote/plugins/guard.js", tools: ["secret_scan"], hooks: ["user_prompt", "tool_call"], commands: ["/guard"] }], mcp_servers: mcpServers.map((m) => ({ name: m.name, transport: m.transport, connected: m.connected, tool_count: m.toolCount, error: m.statusError })) },
   }),
-  Diagnostics: () => ({ os: "darwin/arm64", git: "git version 2.51.0", mote: "2.4.2", moteSource: "bundled", provider: "deepseek", model: "deepseek-flash", apiKeyConfigured: true, approvalMode: runtimeSettings.permissionsMode, sandboxMode: runtimeSettings.sandboxMode, sandboxAvailable: true, activeTools: 24, deferredTools: 9, skills: skills.length, plugins: 1, mcpServers: mcpServers.length, models: providersState.providers.length, chrome: true, workspace: DIR, workspaceTrusted: true, configPath: "~/.config/mote/config.json", configDir: "~/.config/mote", dataDir: "~/.local/share/mote", bundledRuntime: true, bundledVersion: "2.4.2", updates: false, activeWorkspaces: 1 }),
+  Diagnostics: () => ({ os: "darwin/arm64", git: "git version 2.51.0", mote: "2.5.0", moteSource: "bundled", provider: "deepseek", model: "deepseek-flash", apiKeyConfigured: true, approvalMode: runtimeSettings.permissionsMode, sandboxMode: runtimeSettings.sandboxMode, sandboxAvailable: true, activeTools: 24, deferredTools: 9, skills: skills.length, plugins: 1, mcpServers: mcpServers.length, models: providersState.providers.length, chrome: true, workspace: DIR, workspaceTrusted: true, configPath: "~/.config/mote/config.json", configDir: "~/.config/mote", dataDir: "~/.local/share/mote", bundledRuntime: true, bundledVersion: "2.5.0", updates: false, activeWorkspaces: 1 }),
   RunHealthCheck: (_dir: string, testModel: boolean) => ({
     checkedAt: Date.now(),
     okCount: 6,
     warnCount: 0,
     errCount: 0,
     items: [
-      { id: "runtime", title: "Mote 核心运行时", status: "ok" as const, detail: "已就绪（2.4.2 · bundled）" },
+      { id: "runtime", title: "Mote 核心运行时", status: "ok" as const, detail: "已就绪（2.5.0 · bundled）" },
       { id: "model", title: "默认模型与连通性", status: "ok" as const, detail: testModel ? "DeepSeek（deepseek-flash）连通正常 · 210ms" : "DeepSeek（deepseek-flash）凭据已配置" },
       { id: "chrome", title: "Chrome 与浏览器引擎", status: "ok" as const, detail: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
       { id: "browser_config", title: "浏览器登录态配置", status: "ok" as const, detail: "已启用有头模式 + 独立持久化 Profile（含自动会话恢复）" },
@@ -1008,6 +1013,19 @@ const handlers: Record<string, Handler> = {
   },
   DeleteMemory: (id: string) => {
     demoMemories = demoMemories.filter((m) => m.id !== id);
+  },
+  ProjectMemories: (dir: string) => demoProjectMemories[dir] ?? [],
+  SaveProjectMemory: (dir: string, mem: T.Memory) => {
+    const list = demoProjectMemories[dir] ?? [];
+    const saved: T.Memory = { ...mem, id: mem.id || "mem-" + Math.random().toString(36).slice(2, 7), createdAt: mem.createdAt || Date.now(), updatedAt: Date.now() };
+    demoProjectMemories = {
+      ...demoProjectMemories,
+      [dir]: list.some((m) => m.id === saved.id) ? list.map((m) => (m.id === saved.id ? saved : m)) : [...list, saved],
+    };
+    return saved;
+  },
+  DeleteProjectMemory: (dir: string, id: string) => {
+    demoProjectMemories = { ...demoProjectMemories, [dir]: (demoProjectMemories[dir] ?? []).filter((m) => m.id !== id) };
   },
   SaveTextFile: (_defaultName: string, _content: string) => "/Users/demo/Documents/plan.md",
 

@@ -83,7 +83,7 @@ const PERM_MODE_CARDS: Array<{
     label: "YOLO",
     tone: "amber",
     icon: <Flame />,
-    desc: "跳过常规文件和命令审批；拒绝规则、敏感路径与凭据访问仍受保护",
+    desc: "完全宿主访问：跳过常规审批与默认 OS 沙箱，放开工作区外及敏感路径；仍保留毁灭性系统抹除黑名单与显式拒绝 / 询问规则",
     tag: "谨慎",
   },
 ];
